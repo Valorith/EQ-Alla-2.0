@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { escapeLikePattern, isNamedNpcName, listFactions, getFactionDetail, listItems, listNpcs, listSpells, listZones } from "./index";
+import { escapeLikePattern, isNamedNpcName, listFactions, getFactionDetail, listItems, listNpcs, listSpells, listZones, searchCatalog } from "./index";
 
 describe("escapeLikePattern", () => {
   it("treats wildcards as literal text", () => {
@@ -51,6 +51,12 @@ describe("catalog search quality", () => {
   it("ranks an exact NPC name above higher level partial matches", async () => {
     const npcs = await listNpcs({ q: "a skeleton" });
     expect(npcs[0]?.name.toLowerCase()).toBe("a skeleton");
+  });
+
+  it("finds an NPC by record ID in the global search", async () => {
+    const [npc] = await listNpcs({ zone: "South Qeynos" });
+    const hits = await searchCatalog(String(npc.id));
+    expect(hits.find((hit) => hit.type === "npc")?.id).toBe(String(npc.id));
   });
 
   it("answers broad NPC filters without a name quickly", async () => {

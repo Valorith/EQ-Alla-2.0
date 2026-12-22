@@ -170,3 +170,30 @@ test("npc filters work without a name", async ({ page }) => {
   await page.goto("/npcs?minLevel=50");
   await expect(page.locator('main a[href^="/npcs/"]').first()).toBeVisible();
 });
+
+test("zone era links resolve aliases and ignore unknown values", async ({ page }) => {
+  await page.goto("/zones?era=ruins-of-kunark");
+  await expect(page.locator('select[name="era"]')).toHaveValue("Ruins of Kunark");
+  await page.goto("/zones?era=s");
+  await expect(page.locator('select[name="era"]')).toHaveValue("");
+});
+
+test("a slow search still returns to the scroll position on Back", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await page.goto("/npcs?minLevel=50");
+  const main = page.locator("#main-content");
+  const link = page.locator("#main-content tbody a").nth(12);
+  await link.scrollIntoViewIfNeeded();
+  await main.evaluate((element) => element.scrollBy(0, 200));
+  const scrolled = await main.evaluate((element) => element.scrollTop);
+  await link.click();
+  await expect(page).toHaveURL(/\/(npcs|zones)\/[^?]+$/);
+
+  await page.evaluate(() => sessionStorage.clear());
+  await page.route("**/api/npcs*", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 4_500));
+    await route.continue();
+  });
+  await page.goBack();
+  await expect.poll(() => main.evaluate((element) => element.scrollTop), { timeout: 12_000 }).toBeGreaterThan(scrolled - 5);
+});

@@ -3,7 +3,8 @@
 import { useEffect, type RefObject } from "react";
 
 const maxRememberedPositions = 50;
-const restoreTimeoutMs = 3_000;
+// Long enough for the slowest search to answer; any input ends it sooner.
+const restoreTimeoutMs = 16_000;
 
 /**
  * On wide screens the page scrolls inside `<main>`, which browsers do not
@@ -73,6 +74,7 @@ export function useScrollRestoration(mainRef: RefObject<HTMLElement | null>) {
     window.addEventListener("popstate", handlePopState);
     // Any deliberate input wins over a restore that is still in progress.
     window.addEventListener("wheel", stopRestoring, listenerOptions);
+    window.addEventListener("pointerdown", stopRestoring, listenerOptions);
     window.addEventListener("touchstart", stopRestoring, listenerOptions);
     window.addEventListener("keydown", stopRestoring, listenerOptions);
 
@@ -82,6 +84,7 @@ export function useScrollRestoration(mainRef: RefObject<HTMLElement | null>) {
       window.removeEventListener("click", remember, listenerOptions);
       window.removeEventListener("popstate", handlePopState);
       window.removeEventListener("wheel", stopRestoring, listenerOptions);
+      window.removeEventListener("pointerdown", stopRestoring, listenerOptions);
       window.removeEventListener("touchstart", stopRestoring, listenerOptions);
       window.removeEventListener("keydown", stopRestoring, listenerOptions);
     };

@@ -202,6 +202,7 @@ function findBestMatchingType(groups: Array<{ type: SearchHit["type"]; hits: Sea
   for (const group of groups) {
     const score = Math.max(
       ...group.hits.map((hit) => {
+        if (hit.id.toLowerCase() === needle) return 4;
         const title = hit.title.toLowerCase().replace(/^(?:an?|the) /, "");
         if (title === needle || hit.title.toLowerCase() === needle) return 3;
         if (title.startsWith(needle)) return 2;

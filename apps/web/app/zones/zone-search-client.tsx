@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import type { ZoneSummary } from "@eq-alla/data";
+import { resolveZoneEra } from "@eq-alla/data/zone-eras";
 import { Button, Input, rowLinkClass } from "@eq-alla/ui";
 import { PaginationControls, SearchPrompt, SectionCard, SelectField, SimpleTable } from "../../components/catalog-shell";
 import { describeResultCount } from "../../components/search-results";
@@ -45,11 +46,11 @@ export function ZoneSearchClient({
 }) {
   const searchParams = useSearchParams();
   const readFilters = (params: { get: (name: string) => string | null }): ZoneFilters => {
-    // Links may use a short form such as `era=kunark`.
-    const era = params.get("era")?.trim().toLowerCase() ?? "";
+    // Links may use a short form or alias such as `era=kunark`.
+    const era = resolveZoneEra(params.get("era"))?.label ?? "";
     return {
       q: params.get("q") ?? "",
-      era: era ? eraOptions.find((option) => option.toLowerCase().includes(era)) ?? "" : ""
+      era: eraOptions.includes(era) ? era : ""
     };
   };
 

@@ -2892,11 +2892,14 @@ function nameRelevance(query?: string) {
 }
 
 async function fetchCatalogNpcCandidateRows(query: string, npcSearchPatterns: string[], limit: number, offset: number) {
+  const exactQueryId = parseExactNumericQueryId(query);
+
   return sql<{ id: number; name: string; race: number; level: number }>`
     select nt.id, nt.name, nt.race, nt.level
     from npc_types nt
     where (
       nt.name like ${like(query)}
+      ${exactQueryId !== undefined ? sql`or nt.id = ${exactQueryId}` : sql``}
       ${npcSearchPatterns.length > 0
         ? sql`or ${sql.join(
             npcSearchPatterns.map(
@@ -2908,7 +2911,7 @@ async function fetchCatalogNpcCandidateRows(query: string, npcSearchPatterns: st
         : sql``}
     )
       and ${sql.raw(trackableNpcCondition("nt"))}
-    order by ${npcNameRelevance(npcSearchPatterns)} nt.name asc, nt.id asc
+    order by ${exactQueryId !== undefined ? sql`case when nt.id = ${exactQueryId} then 0 else 1 end,` : sql``} ${npcNameRelevance(npcSearchPatterns)} nt.name asc, nt.id asc
     limit ${limit}
     offset ${offset}
   `.execute(db!);
@@ -3642,23 +3645,23 @@ export async function searchCatalog(query: string): Promise<SearchHit[]> {
         from zone
         where coalesce(version, 0) = 0
           and coalesce(min_status, 0) <= ${publicZoneStatusCeiling}
-          and (short_name like ${like(query)} or long_name like ${like(query)})
-        order by long_name asc
+          and (short_name like ${like(query)} or long_name like ${like(query)} ${exactQueryId !== undefined ? sql`or zoneidnumber = ${exactQueryId}` : sql``})
+        order by ${exactQueryId !== undefined ? sql`case when zoneidnumber = ${exactQueryId} then 0 else 1 end,` : sql``} long_name asc
         limit ${catalogSearchTypeLimit}
       `.execute(db!),
       sql<{ id: number; name: string }>`
         select id, name
         from faction_list
-        where name like ${like(query)}
-        order by ${nameRelevance(query)} name asc
+        where name like ${like(query)} ${exactQueryId !== undefined ? sql`or id = ${exactQueryId}` : sql``}
+        order by ${exactQueryId !== undefined ? sql`case when id = ${exactQueryId} then 0 else 1 end,` : sql``} ${nameRelevance(query)} name asc
         limit ${catalogSearchTypeLimit}
       `.execute(db!),
       sql<{ id: number; name: string; tradeskill: number; trivial: number }>`
         select id, name, tradeskill, trivial
         from tradeskill_recipe
-        where name like ${like(query)}
+        where (name like ${like(query)} ${exactQueryId !== undefined ? sql`or id = ${exactQueryId}` : sql``})
           and ${sql.raw(enabledRecipeCondition("tradeskill_recipe"))}
-        order by ${nameRelevance(query)} name asc
+        order by ${exactQueryId !== undefined ? sql`case when id = ${exactQueryId} then 0 else 1 end,` : sql``} ${nameRelevance(query)} name asc
         limit ${catalogSearchTypeLimit}
       `.execute(db!)
     ]);
