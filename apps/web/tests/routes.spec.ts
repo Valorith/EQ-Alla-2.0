@@ -197,3 +197,8 @@ test("a slow search still returns to the scroll position on Back", async ({ page
   await page.goBack();
   await expect.poll(() => main.evaluate((element) => element.scrollTop), { timeout: 12_000 }).toBeGreaterThan(scrolled - 5);
 });
+
+test("numeric searches open on the record with that ID", async ({ page }) => {
+  await page.goto("/?q=1001");
+  await expect(page.locator('#main-content a[href$="/1001"]').first()).toBeVisible({ timeout: 20_000 });
+});
