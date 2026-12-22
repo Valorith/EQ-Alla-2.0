@@ -207,8 +207,10 @@ function findBestMatchingType(groups: Array<{ type: SearchHit["type"]; hits: Sea
         if (hit.recordId === needle) return 4;
         const title = hit.title.toLowerCase().replace(/^(?:an?|the) /, "");
         if (title === needle || hit.title.toLowerCase() === needle) return 3;
-        if (title.startsWith(needle)) return 2;
-        return title.includes(needle) ? 1 : 0;
+        // "Sword Breaker" fits "sword" better than "swordfish" does.
+        const wholeWord = ` ${title} `.includes(` ${needle} `) ? 0.5 : 0;
+        if (title.startsWith(needle)) return 2 + wholeWord;
+        return title.includes(needle) ? 1 + wholeWord : 0;
       })
     );
 

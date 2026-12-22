@@ -252,7 +252,10 @@ export function FactionSearchClient({ initialQuery, initialZone, initialRelation
   useEffect(() => {
     const nextKey = buildSearchKey(initialFilters);
 
-    setFilters(initialFilters);
+    // Clearing already emptied the form, so keep anything typed since then.
+    if (nextKey || currentUrlKeyRef.current) {
+      setFilters(initialFilters);
+    }
     currentUrlKeyRef.current = nextKey;
     abortRef.current?.abort();
 
