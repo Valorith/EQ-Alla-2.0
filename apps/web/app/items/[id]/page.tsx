@@ -1,14 +1,15 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { Suspense } from "react";
 import { Button, entityLinkClass, headingLinkClass } from "@eq-alla/ui";
 import { Package2, Search } from "lucide-react";
-import { getItemMarketData } from "@eq-alla/data";
+import { parseRecordId } from "@eq-alla/data";
 import { Breadcrumbs } from "../../../components/breadcrumbs";
 import { loadItemAvailability, loadItemDetail } from "../../../components/detail-loaders";
 import { buildNotFoundMetadata, buildPageMetadata, joinDescriptionParts } from "../../../components/page-metadata";
 import { SectionCard } from "../../../components/catalog-shell";
 import { ItemDetailPreview } from "../../../components/item-detail-preview";
-import { ItemMarketCard } from "../../../components/item-market-card";
+import { ItemMarketSection, ItemMarketSkeleton } from "../../../components/item-market-section";
 import { PaginatedRelatedSection } from "../../../components/paginated-related-section";
 
 type ItemDetailPageProps = {
@@ -33,9 +34,9 @@ function RelatedSection({
       </div>
       {items.length > 0 ? (
         <div className="rounded-[10px] border border-white/10 bg-[linear-gradient(180deg,rgba(18,23,31,0.94),rgba(11,15,22,0.92))] px-4 py-3 shadow-[0_14px_30px_rgba(0,0,0,0.28)]">
-          <ul className="list-disc space-y-2 pl-7 text-[15px] text-[#dfe4ee] marker:text-[#c5a869]">
+          <ul className="columns-1 list-disc space-y-2 pl-7 text-[15px] text-[#dfe4ee] marker:text-[#c5a869] sm:columns-2 xl:columns-3">
             {items.map((entry) => (
-              <li key={`${title}-${entry.href ?? entry.label}`}>
+              <li key={`${title}-${entry.href ?? entry.label}`} className="break-inside-avoid">
                 {entry.href ? (
                   <Link
                     href={entry.href}
@@ -241,7 +242,7 @@ function UndiscoveredItemState({ itemId }: { itemId: number }) {
             <div className="flex items-start gap-4">
               <div className="space-y-2">
                 <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-[#b99a67]">What you can do now</p>
-                <h4 className="font-[var(--font-display)] text-xl font-semibold tracking-[-0.03em] text-[#f3ead9]">Keep exploring the archive</h4>
+                <h3 className="font-[var(--font-display)] text-xl font-semibold tracking-[-0.03em] text-[#f3ead9]">Keep exploring the archive</h3>
                 <p className="text-sm leading-7 text-[#b4bdcc]">
                   You can browse discovered items, search the wider catalog, and revisit this exact URL later once the item becomes publicly visible.
                 </p>
@@ -280,9 +281,9 @@ function UndiscoveredItemState({ itemId }: { itemId: number }) {
 
 export async function generateMetadata({ params }: ItemDetailPageProps) {
   const { id } = await params;
-  const itemId = Number(id);
+  const itemId = parseRecordId(id);
 
-  if (!Number.isInteger(itemId) || itemId <= 0) {
+  if (!itemId) {
     return buildNotFoundMetadata("Item");
   }
 
@@ -309,9 +310,9 @@ export async function generateMetadata({ params }: ItemDetailPageProps) {
 
 export default async function ItemDetailPage({ params }: ItemDetailPageProps) {
   const { id } = await params;
-  const itemId = Number(id);
+  const itemId = parseRecordId(id);
 
-  if (!Number.isInteger(itemId) || itemId <= 0) {
+  if (!itemId) {
     notFound();
   }
 
@@ -325,7 +326,7 @@ export default async function ItemDetailPage({ params }: ItemDetailPageProps) {
     return <UndiscoveredItemState itemId={itemId} />;
   }
 
-  const [item, market] = await Promise.all([loadItemDetail(itemId), getItemMarketData(itemId)]);
+  const item = await loadItemDetail(itemId);
 
   if (!item) {
     notFound();
@@ -336,10 +337,13 @@ export default async function ItemDetailPage({ params }: ItemDetailPageProps) {
       <Breadcrumbs entries={[{ label: "Items", href: "/items" }, { label: item.name }]} />
       <div className="mx-auto grid w-full max-w-[1320px] gap-4 xl:grid-cols-[minmax(280px,max-content)_minmax(420px,1fr)] xl:items-start xl:justify-center">
         <div className="xl:justify-self-end">
-          <ItemDetailPreview item={item} className="max-w-[650px]" />
+          <ItemDetailPreview item={item} headingLevel="h1" className="max-w-[650px]" />
         </div>
         <div className="min-w-0">
-          <ItemMarketCard itemName={item.name} market={market} />
+          {/* Prices come from a separate service that can take seconds, so they stream in. */}
+          <Suspense fallback={<ItemMarketSkeleton />}>
+            <ItemMarketSection itemId={itemId} itemName={item.name} />
+          </Suspense>
         </div>
       </div>
 

@@ -4,10 +4,12 @@ import Link from "next/link";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import type { SpellSummary } from "@eq-alla/data";
+import { resultLimits } from "@eq-alla/data/result-limits";
 import { Button, Input, rowLinkClass } from "@eq-alla/ui";
 import { ClassLoadingIndicator } from "../../components/class-loading-indicator";
-import { PaginationControls, SearchPrompt, SectionCard, SelectField, SimpleTableHeaderRow, TableSkeleton } from "../../components/catalog-shell";
+import { PaginationControls, SearchPrompt, SectionCard, SelectField, SimpleTableHeaderRow, TableSkeleton, stickyCellClass } from "../../components/catalog-shell";
 import { SearchErrorNotice } from "../../components/search-error-notice";
+import { describeResultCount, describeSearchStatus, ResultLimitNotice, SearchStatus } from "../../components/search-results";
 import { waitForLoadingIndicator } from "../../components/loading-state";
 import { SpellIcon } from "../../components/spell-icon";
 import {
@@ -193,6 +195,7 @@ function SpellTableHeaderRow({ repeated = false, sort }: { repeated?: boolean; s
     <SimpleTableHeaderRow
       columns={spellTableColumnLabels}
       sort={sort}
+      stickyColumnIndex={0}
       className={repeated ? "border-t border-white/10 bg-[linear-gradient(180deg,rgba(215,164,95,0.05),rgba(255,255,255,0.015))] text-[#ccb594]" : undefined}
     />
   );
@@ -263,12 +266,15 @@ export function SpellSearchClient({ initialQuery, initialClassName, initialLevel
   };
 
   const submitSearch = () => {
+    if (!hasActiveFilters(filters)) return;
+
     const nextKey = buildSearchParams(filters).toString();
     const nextHref = nextKey ? `${pathname}?${nextKey}` : pathname;
 
     if (nextKey !== currentUrlKeyRef.current) {
       currentUrlKeyRef.current = nextKey;
-      router.replace(nextHref, { scroll: false });
+      setIsFetching(true);
+      router.push(nextHref, { scroll: false });
       return;
     }
 
@@ -286,7 +292,7 @@ export function SpellSearchClient({ initialQuery, initialClassName, initialLevel
     setResolutionMeta(null);
     resetPage();
     currentUrlKeyRef.current = "";
-    router.replace(pathname, { scroll: false });
+    router.push(pathname, { scroll: false });
   };
 
   useEffect(() => {
@@ -350,7 +356,7 @@ export function SpellSearchClient({ initialQuery, initialClassName, initialLevel
       } catch (searchError) {
         if (controller.signal.aborted) return;
         console.error(searchError);
-        setError("Could not refresh spell results. Showing the last successful search.");
+        setError("Could not load spell results. Check your connection and try again.");
       } finally {
         if (abortRef.current === controller) {
           abortRef.current = null;
@@ -374,8 +380,13 @@ export function SpellSearchClient({ initialQuery, initialClassName, initialLevel
   const pagedResults = sortedDisplayResults.slice((visiblePage - 1) * spellResultsPerPage, visiblePage * spellResultsPerPage);
   const groupedResults = appliedClassName ? groupSpellsByLevel(pagedResults) : [];
   const showResults = hasActiveFilters(filters) || isFetching || displayKey.length > 0;
-  const resultTitle = showResults ? (isFetching && displayResults.length === 0 ? "Loading spells" : `${displayResults.length} matching spells`) : "Results";
-  const statusLabel = isFetching ? "Refreshing results..." : draftKey === displayKey && displayKey ? "Filters applied" : "Press Search to apply filters";
+  const resultTitle = showResults ? (isFetching && displayResults.length === 0 ? "Loading spells" : describeResultCount(displayResults.length, "matching spell", "matching spells", resultLimits.spells)) : "Results";
+  const statusLabel = describeSearchStatus({
+    hasError: Boolean(error),
+    isFetching,
+    isApplied: Boolean(displayKey) && draftKey === displayKey,
+    hasFilters: hasActiveFilters(filters)
+  });
   const resolvedTiming =
     resolutionMeta && resolutionMeta.key === displayKey && !isFetching
       ? `Loaded in ${formatDuration(resolutionMeta.durationMs)}${resolutionMeta.source === "cache" ? " from cache" : ""}`
@@ -387,10 +398,10 @@ export function SpellSearchClient({ initialQuery, initialClassName, initialLevel
 
   return (
     <>
-      <SectionCard title="Filters" right={<p className="text-xs font-medium text-[#ccb594]">{statusLabel}</p>}>
+      <SectionCard title="Filters" right={<SearchStatus>{statusLabel}</SearchStatus>}>
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           <label className="grid gap-2 text-sm md:col-span-2">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/70">Search For</span>
+            <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/70">Spell name or ID</span>
             <Input
               name="q"
               type="search"
@@ -402,25 +413,27 @@ export function SpellSearchClient({ initialQuery, initialClassName, initialLevel
                   submitSearch();
                 }
               }}
-              placeholder="Name, description, or casting message..."
+              placeholder="Name, ID, or casting message..."
             />
           </label>
           <SelectField label="Class" name="class" value={filters.className} onChange={(value) => setFilter("className", value)} options={spellClassOptions} />
           <SelectField label="Level" name="level" value={filters.level} onChange={(value) => setFilter("level", value)} options={spellLevelOptions} />
 
           <fieldset className="grid gap-2 text-sm md:col-span-2">
-            <legend className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/70">Level Match</legend>
+            <legend className="mb-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-white/70">Level match{filters.level ? "" : " (choose a level first)"}</legend>
             <div className="flex">
-              {([["exact", "Only"], ["min", "And Higher"], ["max", "And Lower"]] as const).map(([mode, label]) => (
+              {([["exact", "Only"], ["min", "And higher"], ["max", "And lower"]] as const).map(([mode, label]) => (
                 <button
                   key={mode}
                   type="button"
+                  aria-pressed={filters.levelMode === mode}
+                  disabled={!filters.level}
                   onClick={() => setFilter("levelMode", mode)}
                   className={`flex-1 border border-white/10 px-4 py-2.5 text-sm font-medium transition first:rounded-l-xl last:rounded-r-xl ${
                     filters.levelMode === mode
                       ? "border-[var(--accent)] bg-[var(--accent)]/15 text-[#f5dfb8] shadow-[inset_0_1px_0_rgba(215,164,95,0.2)]"
                       : "bg-black/15 text-white/60 hover:bg-white/5 hover:text-white/80"
-                  }`}
+                  } disabled:cursor-not-allowed disabled:opacity-45`}
                 >
                   {label}
                 </button>
@@ -447,76 +460,89 @@ export function SpellSearchClient({ initialQuery, initialClassName, initialLevel
         />
       ) : null}
 
-      <SectionCard title={resultTitle} announceTitle>
-        <div className="relative">
-          {showResults && results.length > 0 ? (
-            <div className={isFetching ? "transition duration-200 opacity-40 blur-[2px]" : undefined}>
-              <div className="overflow-x-auto rounded-2xl border border-[#7b603b]/20 bg-[linear-gradient(180deg,rgba(35,30,27,0.86),rgba(18,20,24,0.84))] shadow-[0_18px_44px_rgba(0,0,0,0.24)] backdrop-blur-md">
-                <table className="min-w-full border-collapse text-left text-sm">
-                  <thead className="bg-[linear-gradient(180deg,rgba(215,164,95,0.08),rgba(255,255,255,0.02))] text-[#ccb594]">
-                    <SpellTableHeaderRow sort={tableSort} />
-                  </thead>
-                  <tbody>
-                    {(appliedClassName ? groupedResults.flatMap((group) => [{ isLevelHeader: true as const, level: group.level }, ...group.spells]) : pagedResults).map(
-                      (entry, index) =>
-                        "isLevelHeader" in entry ? (
-                          <Fragment key={`level-${entry.level}-${index}`}>
-                            <tr className="border-t border-white/10 bg-[#d7a45f]/10">
-                              <td colSpan={7} className="px-4 py-3 text-center text-sm font-semibold uppercase tracking-[0.2em] text-[#f5dfb8]">
-                                Level {entry.level}
+      {/* A failed search has no count to report; the notice above says what happened. */}
+      {error && displayResults.length === 0 ? null : (
+        <SectionCard title={resultTitle} announceTitle>
+          <div className="relative">
+            {showResults && results.length > 0 ? (
+              <div className={isFetching ? "transition duration-200 opacity-40 blur-[2px]" : undefined}>
+                <ResultLimitNotice count={displayResults.length} limit={resultLimits.spells} noun="spells" />
+                <div className="overflow-x-auto rounded-2xl border border-[#7b603b]/20 bg-[linear-gradient(180deg,rgba(35,30,27,0.86),rgba(18,20,24,0.84))] shadow-[0_18px_44px_rgba(0,0,0,0.24)] backdrop-blur-md">
+                  <table className="min-w-full border-collapse text-left text-sm">
+                    <thead className="bg-[linear-gradient(180deg,rgba(215,164,95,0.08),rgba(255,255,255,0.02))] text-[#ccb594]">
+                      <SpellTableHeaderRow sort={tableSort} />
+                    </thead>
+                    <tbody>
+                      {(appliedClassName ? groupedResults.flatMap((group) => [{ isLevelHeader: true as const, level: group.level }, ...group.spells]) : pagedResults).map(
+                        (entry, index) =>
+                          "isLevelHeader" in entry ? (
+                            <Fragment key={`level-${entry.level}-${index}`}>
+                              <tr className="border-t border-white/10 bg-[#d7a45f]/10">
+                                <td colSpan={7} className="px-4 py-3 text-center text-sm font-semibold uppercase tracking-[0.2em] text-[#f5dfb8]">
+                                  Level {entry.level}
+                                </td>
+                              </tr>
+                              <SpellTableHeaderRow repeated sort={tableSort} />
+                            </Fragment>
+                          ) : (
+                            <tr
+                              key={entry.id}
+                              className="border-t border-white/8 bg-[linear-gradient(180deg,rgba(255,255,255,0.018),rgba(255,255,255,0.008))] transition hover:bg-[linear-gradient(180deg,rgba(215,164,95,0.075),rgba(255,255,255,0.02))]"
+                            >
+                              <td className={`px-4 py-3.5 align-top text-[#e8dfcf] ${stickyCellClass(0, 0)} max-sm:bg-[#1f1c1a]`}>
+                                <div className="flex items-start gap-4 max-sm:flex-col max-sm:gap-2">
+                                  <SpellIcon icon={entry.icon} name={entry.name} size="md" />
+                                  <Link href={`/spells/${entry.id}`} className={rowLinkClass}>
+                                    {entry.name}
+                                  </Link>
+                                </div>
                               </td>
+                              <td className="px-4 py-3.5 align-top text-[#e8dfcf]">{entry.className || "—"}</td>
+                              <td className="px-4 py-3.5 align-top text-[#e8dfcf]">{normalizeDisplayEffect(entry.effect)}</td>
+                              <td className="px-4 py-3.5 align-top text-[#e8dfcf]">{entry.mana || 0}</td>
+                              <td className="px-4 py-3.5 align-top text-[#e8dfcf]">{normalizeDisplaySkill(entry.skill)}</td>
+                              <td className="px-4 py-3.5 align-top text-[#e8dfcf]">{entry.target}</td>
+                              <td className="px-4 py-3.5 align-top text-[#e8dfcf]">{entry.id}</td>
                             </tr>
-                            <SpellTableHeaderRow repeated sort={tableSort} />
-                          </Fragment>
-                        ) : (
-                          <tr
-                            key={entry.id}
-                            className="border-t border-white/8 bg-[linear-gradient(180deg,rgba(255,255,255,0.018),rgba(255,255,255,0.008))] transition hover:bg-[linear-gradient(180deg,rgba(215,164,95,0.075),rgba(255,255,255,0.02))]"
-                          >
-                            <td className="px-4 py-3.5 align-top text-[#e8dfcf]">
-                              <div className="flex items-start gap-4">
-                                <SpellIcon icon={entry.icon} name={entry.name} size="md" />
-                                <Link href={`/spells/${entry.id}`} className={rowLinkClass}>
-                                  {entry.name}
-                                </Link>
-                              </div>
-                            </td>
-                            <td className="px-4 py-3.5 align-top text-[#e8dfcf]">{entry.className || "—"}</td>
-                            <td className="px-4 py-3.5 align-top text-[#e8dfcf]">{normalizeDisplayEffect(entry.effect)}</td>
-                            <td className="px-4 py-3.5 align-top text-[#e8dfcf]">{entry.mana || 0}</td>
-                            <td className="px-4 py-3.5 align-top text-[#e8dfcf]">{normalizeDisplaySkill(entry.skill)}</td>
-                            <td className="px-4 py-3.5 align-top text-[#e8dfcf]">{entry.target}</td>
-                            <td className="px-4 py-3.5 align-top text-[#e8dfcf]">{entry.id}</td>
-                          </tr>
-                        )
-                    )}
-                  </tbody>
-                </table>
+                          )
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+                <PaginationControls
+                  currentPage={visiblePage}
+                  totalPages={totalPages}
+                  totalItems={displayResults.length}
+                  pageSize={spellResultsPerPage}
+                  onPageChange={setPage}
+                />
               </div>
-              <PaginationControls
-                currentPage={visiblePage}
-                totalPages={totalPages}
-                totalItems={displayResults.length}
-                pageSize={spellResultsPerPage}
-                onPageChange={setPage}
-              />
-            </div>
-          ) : showResults ? (
-            isFetching ? (
-              <TableSkeleton columnCount={7} />
+            ) : showResults ? (
+              isFetching ? (
+                <TableSkeleton columnCount={7} />
+              ) : draftKey !== displayKey ? (
+                <SearchPrompt message="Press Search to apply these filters." />
+              ) : (
+                <SearchPrompt
+                  message="No spells matched this search."
+                  hint="Try part of the name, or widen the class and level filters."
+                  action={{ label: "Clear filters", onClick: resetSearch }}
+                />
+              )
             ) : (
-              <SearchPrompt message="No spells matched this search." />
-            )
-          ) : (
-            <SearchPrompt message="Enter a spell name or ID, or browse by class and level." />
-          )}
+              <SearchPrompt
+                message="Enter a spell name or ID, or browse by class and level."
+                hint="Pick just a class to see its full spell list, grouped by level."
+              />
+            )}
 
-          {isFetching && results.length > 0 ? (
-            <ClassLoadingIndicator overlay message="Loading spells" detail="Paging through the spell archive." />
-          ) : null}
-        </div>
-        {resolvedTiming ? <p className="pt-1 text-right text-[11px] uppercase tracking-[0.16em] text-[#9f8e79]">{resolvedTiming}</p> : null}
-      </SectionCard>
+            {isFetching && results.length > 0 ? (
+              <ClassLoadingIndicator overlay message="Loading spells" detail="Paging through the spell archive." />
+            ) : null}
+          </div>
+          {resolvedTiming ? <p className="pt-1 text-right text-[11px] uppercase tracking-[0.16em] text-[#9f8e79]">{resolvedTiming}</p> : null}
+        </SectionCard>
+      )}
     </>
   );
 }

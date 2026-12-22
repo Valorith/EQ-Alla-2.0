@@ -1,21 +1,18 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { usePathname, useRouter } from "next/navigation";
 import type { PetSummary } from "@eq-alla/data";
 import { Button, rowLinkClass } from "@eq-alla/ui";
 import { ClassLoadingIndicator } from "../../components/class-loading-indicator";
 import { PaginationControls, SearchPrompt, SectionCard, SimpleTable, TableSkeleton } from "../../components/catalog-shell";
 import { SearchErrorNotice } from "../../components/search-error-notice";
+import { describeResultCount, SearchStatus } from "../../components/search-results";
 import { waitForLoadingIndicator } from "../../components/loading-state";
 import { SpellIcon } from "../../components/spell-icon";
 import { useTableSort, type TableSortColumn } from "../../components/table-sorting";
-import { useUrlPageState } from "../../components/url-list-state";
-
-type PetSearchClientProps = {
-  initialClasses: string[];
-};
+import { replaceSearchParams, useUrlPageState } from "../../components/url-list-state";
 
 type SearchResolutionMeta = {
   key: string;
@@ -85,6 +82,11 @@ function buildSearchKey(classNames: string[]) {
 
 function buildQueryValue(classNames: string[]) {
   return normalizeSelectedClasses(classNames).join(",");
+}
+
+/** Classes named in the URL, including the older single `class` param. */
+function readUrlClasses(params: { get: (name: string) => string | null }) {
+  return normalizeSelectedClasses((params.get("classes") || params.get("class") || "").split(","));
 }
 
 function hasQuery(classNames: string[]) {
@@ -170,7 +172,7 @@ function ClassSelector({
   onToggle: (className: string) => void;
 }) {
   return (
-    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+    <div className="grid gap-3 grid-cols-2 xl:grid-cols-4">
       {petClassOptions.map((option) => {
         const isSelected = selectedClasses.includes(option.name);
 
@@ -180,19 +182,19 @@ function ClassSelector({
             type="button"
             onClick={() => onToggle(option.name)}
             aria-pressed={isSelected}
-            className={`group flex items-center gap-3 rounded-[18px] border px-4 py-3 text-left transition ${
+            className={`group flex min-w-0 items-center gap-2 rounded-[18px] border px-2 py-2.5 text-left sm:gap-3 sm:px-4 sm:py-3 transition ${
               isSelected
                 ? "border-[#d7a45f]/55 bg-[linear-gradient(180deg,rgba(215,164,95,0.2),rgba(25,27,34,0.9))] shadow-[0_16px_34px_rgba(0,0,0,0.2)]"
                 : "border-white/10 bg-[linear-gradient(180deg,rgba(19,23,31,0.92),rgba(10,14,21,0.9))] hover:border-[#c5a869]/38 hover:bg-[linear-gradient(180deg,rgba(32,38,49,0.95),rgba(14,18,25,0.92))]"
             }`}
           >
-            <div className={`rounded-[14px] border p-2 ${isSelected ? "border-[#d7a45f]/40 bg-black/25" : "border-white/10 bg-black/20"}`}>
-              <img src={option.iconSrc} alt="" aria-hidden="true" className="size-8 object-contain" />
+            <div className={`shrink-0 rounded-[14px] border p-1 sm:p-2 ${isSelected ? "border-[#d7a45f]/40 bg-black/25" : "border-white/10 bg-black/20"}`}>
+              <img src={option.iconSrc} alt="" aria-hidden="true" className="size-6 object-contain sm:size-8" />
             </div>
             <div className="min-w-0">
-              <p className={`text-[15px] font-semibold ${isSelected ? "text-white" : "text-[#e8decd] group-hover:text-white"}`}>{option.name}</p>
-              <p className={`mt-0.5 text-[11px] font-semibold uppercase tracking-[0.18em] ${isSelected ? "text-[#efd091]" : "text-[#9f8e79]"}`}>
-                {isSelected ? "Included" : "Add filter"}
+              <p className={`text-[13px] font-semibold tracking-tight sm:text-[15px] sm:tracking-normal ${isSelected ? "text-white" : "text-[#e8decd] group-hover:text-white"}`}>{option.name}</p>
+              <p className={`mt-0.5 hidden text-[11px] font-semibold uppercase sm:block tracking-[0.18em] ${isSelected ? "text-[#efd091]" : "text-[#9f8e79]"}`}>
+                {isSelected ? "Selected" : "Show pets"}
               </p>
             </div>
           </button>
@@ -202,10 +204,12 @@ function ClassSelector({
   );
 }
 
-export function PetSearchClient({ initialClasses }: PetSearchClientProps) {
-  const pathname = usePathname();
-  const router = useRouter();
-  const [selectedClasses, setSelectedClasses] = useState(() => normalizeSelectedClasses(initialClasses));
+export function PetSearchClient() {
+  // Read from the URL rather than from server props: the router reuses the page's
+  // first server render on Back, which would forget classes picked since then.
+  const searchParams = useSearchParams();
+  const urlQueryValue = buildQueryValue(readUrlClasses(searchParams));
+  const [selectedClasses, setSelectedClasses] = useState(() => readUrlClasses(searchParams));
   const [results, setResults] = useState<PetSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [isFetching, setIsFetching] = useState(false);
@@ -214,61 +218,31 @@ export function PetSearchClient({ initialClasses }: PetSearchClientProps) {
   const [submitCount, setSubmitCount] = useState(0);
   const { page, setPage, resetPage, clampPage } = useUrlPageState(displayKey);
   const abortRef = useRef<AbortController | null>(null);
-  const currentUrlValueRef = useRef(buildQueryValue(initialClasses));
+  const currentUrlValueRef = useRef<string | null>(null);
   const lastHandledSubmitRef = useRef(0);
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
   useEffect(() => {
-    const nextSelectedClasses = normalizeSelectedClasses(initialClasses);
-    const nextQueryValue = buildQueryValue(nextSelectedClasses);
-    const nextKey = buildSearchKey(nextSelectedClasses);
-
-    setSelectedClasses(nextSelectedClasses);
-    currentUrlValueRef.current = nextQueryValue;
-    abortRef.current?.abort();
-
-    if (!nextKey) {
-      setResults([]);
-      setError(null);
-      setDisplayKey("");
-      setIsFetching(false);
-      setResolutionMeta(null);
-      resetPage();
+    // Our own clicks already updated the selection and started the search.
+    if (urlQueryValue === currentUrlValueRef.current) {
       return;
     }
 
+    currentUrlValueRef.current = urlQueryValue;
+    abortRef.current?.abort();
+    setSelectedClasses(normalizeSelectedClasses(urlQueryValue.split(",")));
     setResults([]);
     setError(null);
     setDisplayKey("");
     setIsFetching(false);
     setResolutionMeta(null);
     resetPage();
-    setSubmitCount((current) => current + 1);
-  }, [initialClasses]);
 
-  const toggleClass = (className: string) => {
-    setSelectedClasses((current) =>
-      current.includes(className)
-        ? current.filter((entry) => entry !== className)
-        : normalizeSelectedClasses([...current, className])
-    );
-  };
-
-  const submitSearch = () => {
-    if (!hasQuery(selectedClasses)) return;
-
-    const nextQueryValue = buildQueryValue(selectedClasses);
-    const nextHref = nextQueryValue ? `${pathname}?classes=${encodeURIComponent(nextQueryValue)}` : pathname;
-
-    if (nextQueryValue !== currentUrlValueRef.current) {
-      currentUrlValueRef.current = nextQueryValue;
-      router.replace(nextHref, { scroll: false });
-      return;
+    if (urlQueryValue) {
+      setSubmitCount((current) => current + 1);
     }
-
-    setSubmitCount((current) => current + 1);
-  };
+  }, [urlQueryValue, resetPage]);
 
   const clearSelection = () => {
     abortRef.current?.abort();
@@ -280,7 +254,24 @@ export function PetSearchClient({ initialClasses }: PetSearchClientProps) {
     setResolutionMeta(null);
     resetPage();
     currentUrlValueRef.current = "";
-    router.replace(pathname, { scroll: false });
+    replaceSearchParams({ classes: "", class: "" });
+  };
+
+  const toggleClass = (className: string) => {
+    const nextClasses = selectedClasses.includes(className)
+      ? selectedClasses.filter((entry) => entry !== className)
+      : normalizeSelectedClasses([...selectedClasses, className]);
+
+    if (nextClasses.length === 0) {
+      clearSelection();
+      return;
+    }
+
+    setSelectedClasses(nextClasses);
+    const nextQueryValue = buildQueryValue(nextClasses);
+    currentUrlValueRef.current = nextQueryValue;
+    replaceSearchParams({ classes: nextQueryValue, class: "" });
+    setSubmitCount((current) => current + 1);
   };
 
   useEffect(() => {
@@ -291,11 +282,6 @@ export function PetSearchClient({ initialClasses }: PetSearchClientProps) {
     lastHandledSubmitRef.current = submitCount;
     const nextQueryValue = buildQueryValue(selectedClasses);
     const nextKey = buildSearchKey(selectedClasses);
-    const nextHref = nextQueryValue ? `${pathname}?classes=${encodeURIComponent(nextQueryValue)}` : pathname;
-
-    if (nextQueryValue !== currentUrlValueRef.current) {
-      currentUrlValueRef.current = nextQueryValue;
-    }
 
     abortRef.current?.abort();
 
@@ -342,7 +328,7 @@ export function PetSearchClient({ initialClasses }: PetSearchClientProps) {
       } catch (searchError) {
         if (controller.signal.aborted) return;
         console.error(searchError);
-        setError("Could not refresh pet results. Showing the last successful search.");
+        setError("Could not load pet results. Check your connection and try again.");
       } finally {
         if (abortRef.current === controller) {
           abortRef.current = null;
@@ -351,7 +337,7 @@ export function PetSearchClient({ initialClasses }: PetSearchClientProps) {
         }
       }
     })();
-  }, [pathname, selectedClasses, submitCount]);
+  }, [selectedClasses, submitCount]);
 
   const showResults = hasQuery(selectedClasses) || isFetching || displayKey.length > 0;
   const { sortedRows: sortedResults, sort: tableSort } = useTableSort(results, petTableColumns, {
@@ -361,14 +347,8 @@ export function PetSearchClient({ initialClasses }: PetSearchClientProps) {
   const totalPages = Math.max(1, Math.ceil(sortedResults.length / petResultsPerPage));
   const visiblePage = Math.min(page, totalPages);
   const pagedResults = sortedResults.slice((visiblePage - 1) * petResultsPerPage, visiblePage * petResultsPerPage);
-  const resultTitle = showResults ? (isFetching && results.length === 0 ? "Loading pets" : `${results.length} pets`) : "Results";
-  const statusLabel = isFetching
-    ? "Refreshing results..."
-    : hasQuery(selectedClasses) && buildSearchKey(selectedClasses) === displayKey
-      ? "Filters applied"
-      : hasQuery(selectedClasses)
-        ? "Press Search to apply class filters"
-        : "Select one or more classes";
+  const resultTitle = showResults ? (isFetching && results.length === 0 ? "Loading pets" : describeResultCount(results.length, "pet", "pets")) : "Results";
+  const statusLabel = isFetching ? "Refreshing results..." : "";
   const resolvedTiming =
     resolutionMeta && resolutionMeta.key === displayKey && !isFetching
       ? `Loaded in ${formatDuration(resolutionMeta.durationMs)}${resolutionMeta.source === "cache" ? " from cache" : ""}`
@@ -384,10 +364,7 @@ export function PetSearchClient({ initialClasses }: PetSearchClientProps) {
         title="Browse by class"
         right={
           <div className="flex items-center gap-3">
-            <p className="text-xs font-medium text-[#ccb594]">{statusLabel}</p>
-            <Button type="button" className="px-3 py-2 text-xs uppercase tracking-[0.14em]" onClick={submitSearch} disabled={!hasQuery(selectedClasses)}>
-              Search
-            </Button>
+            <SearchStatus>{statusLabel}</SearchStatus>
             {selectedClasses.length > 0 ? (
               <Button type="button" variant="outline" className="px-3 py-2 text-xs uppercase tracking-[0.14em]" onClick={clearSelection}>
                 Clear
@@ -398,7 +375,7 @@ export function PetSearchClient({ initialClasses }: PetSearchClientProps) {
       >
         <div className="space-y-4">
           <div className="max-w-3xl text-sm leading-7 text-[#d7ccbb]">
-            Choose one or more owner classes to pull their summoned pets into the roster below.
+            Pick one or more classes to list the pets they can summon.
           </div>
           <ClassSelector selectedClasses={selectedClasses} onToggle={toggleClass} />
         </div>
@@ -412,60 +389,62 @@ export function PetSearchClient({ initialClasses }: PetSearchClientProps) {
         />
       ) : null}
 
-      <SectionCard title={resultTitle} announceTitle>
-        <div className="relative">
-          {showResults && results.length > 0 ? (
-            <div className={isFetching ? "transition duration-200 opacity-40 blur-[2px]" : undefined}>
-              <SimpleTable
-                columns={petTableColumnLabels}
-                sort={tableSort}
-                rowKeys={pagedResults.map((pet) => `${pet.id}-${pet.ownerClassId}`)}
-                rows={pagedResults.map((pet) => [
-                  pet.ownerClass,
-                  pet.spellLevel,
-                  <SpellIcon key={`${pet.id}-${pet.ownerClassId}-icon`} icon={pet.spellIcon} name={pet.spellName} />,
-                  <Link key={`${pet.id}-${pet.ownerClassId}-spell`} href={`/spells/${pet.spellId}`} className={rowLinkClass}>
-                    {pet.spellName}
-                  </Link>,
-                  <Link key={`${pet.id}-${pet.ownerClassId}-detail`} href={`/pets/${pet.id}`} className={rowLinkClass}>
-                    View
-                  </Link>,
-                  pet.race,
-                  pet.petLevel,
-                  pet.petClass,
-                  pet.hp,
-                  pet.mana,
-                  pet.ac,
-                  pet.minDamage,
-                  pet.maxDamage
-                ])}
-              />
-              <PaginationControls
-                currentPage={visiblePage}
-                totalPages={totalPages}
-                totalItems={results.length}
-                pageSize={petResultsPerPage}
-                onPageChange={setPage}
-              />
-            </div>
-          ) : showResults ? (
-            isFetching ? (
-              <TableSkeleton columnCount={13} />
-            ) : buildSearchKey(selectedClasses) !== displayKey ? (
-              <SearchPrompt message="Press Search to apply these class filters." />
+      {/* A failed search has no count to report; the notice above says what happened. */}
+      {error && results.length === 0 ? null : (
+        <SectionCard title={resultTitle} announceTitle>
+          <div className="relative">
+            {showResults && results.length > 0 ? (
+              <div className={isFetching ? "transition duration-200 opacity-40 blur-[2px]" : undefined}>
+                <SimpleTable
+                  columns={petTableColumnLabels}
+                  stickyColumnIndex={3}
+                  sort={tableSort}
+                  rowKeys={pagedResults.map((pet) => `${pet.id}-${pet.ownerClassId}`)}
+                  rows={pagedResults.map((pet) => [
+                    pet.ownerClass,
+                    pet.spellLevel,
+                    <SpellIcon key={`${pet.id}-${pet.ownerClassId}-icon`} icon={pet.spellIcon} name={pet.spellName} />,
+                    <Link key={`${pet.id}-${pet.ownerClassId}-spell`} href={`/spells/${pet.spellId}`} className={rowLinkClass}>
+                      {pet.spellName}
+                    </Link>,
+                    <Link key={`${pet.id}-${pet.ownerClassId}-detail`} href={`/pets/${pet.id}`} className={rowLinkClass}>
+                      View
+                    </Link>,
+                    pet.race,
+                    pet.petLevel,
+                    pet.petClass,
+                    pet.hp,
+                    pet.mana,
+                    pet.ac,
+                    pet.minDamage,
+                    pet.maxDamage
+                  ])}
+                />
+                <PaginationControls
+                  currentPage={visiblePage}
+                  totalPages={totalPages}
+                  totalItems={results.length}
+                  pageSize={petResultsPerPage}
+                  onPageChange={setPage}
+                />
+              </div>
+            ) : showResults ? (
+              isFetching ? (
+                <TableSkeleton columnCount={13} />
+              ) : (
+                <SearchPrompt message="No pets matched the selected classes." />
+              )
             ) : (
-              <SearchPrompt message="No pets matched the selected classes." />
-            )
-          ) : (
-            <SearchPrompt message="Choose one or more class icons to browse pet statistics." />
-          )}
+              <SearchPrompt message="Pick a class above to list its pets." />
+            )}
 
-          {isFetching && results.length > 0 ? (
-            <ClassLoadingIndicator overlay message="Loading pets" detail="Calling companions and familiars to the roster." />
-          ) : null}
-        </div>
-        {resolvedTiming ? <p className="pt-1 text-right text-[11px] uppercase tracking-[0.16em] text-[#9f8e79]">{resolvedTiming}</p> : null}
-      </SectionCard>
+            {isFetching && results.length > 0 ? (
+              <ClassLoadingIndicator overlay message="Loading pets" detail="Calling companions and familiars to the roster." />
+            ) : null}
+          </div>
+          {resolvedTiming ? <p className="pt-1 text-right text-[11px] uppercase tracking-[0.16em] text-[#9f8e79]">{resolvedTiming}</p> : null}
+        </SectionCard>
+      )}
     </>
   );
 }

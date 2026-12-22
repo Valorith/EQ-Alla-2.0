@@ -1,6 +1,9 @@
 @import "tailwindcss";
+/* The shared UI package lives outside this app, so Tailwind has to be told to scan it. */
+@source "../../../packages/ui/src";
 
 :root {
+  --eq-wallpaper: url("/eq-wallpaper-2.webp");
   /* Lets native controls (select popups, scrollbars, autofill) theme themselves
      instead of rendering light chrome against the dark surfaces. */
   color-scheme: dark;
@@ -86,13 +89,19 @@ html {
   }
 }
 
+@media (max-width: 767px) {
+  :root {
+    --eq-wallpaper: url("/eq-wallpaper-2-small.webp");
+  }
+}
+
 body {
   margin: 0;
   color: var(--foreground);
   background:
     radial-gradient(circle, transparent 40%, rgba(0, 0, 0, 0.72) 96%),
     linear-gradient(rgba(34, 28, 24, 0.6), rgba(34, 28, 24, 0.6)),
-    url("/eq-wallpaper-1.jpg");
+    var(--eq-wallpaper);
   background-position: center center;
   background-size: cover;
   background-repeat: no-repeat;
@@ -103,6 +112,15 @@ body {
 @media (hover: none), (pointer: coarse) {
   body {
     background-attachment: scroll;
+  }
+
+  /* iOS zooms the page when a focused field is smaller than 16px. */
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+    /* Selects clip descenders at the smaller size's line height. */
+    line-height: 1.5;
   }
 }
 
@@ -125,11 +143,6 @@ body::before {
 }
 
 select,
-button,
-input {
-  font: inherit;
-}
-
 .eq-app-shell-padding {
   padding-left: max(0.75rem, env(safe-area-inset-left));
   padding-right: max(0.75rem, env(safe-area-inset-right));
@@ -159,7 +172,7 @@ input {
   position: relative;
   background-image:
     linear-gradient(180deg, rgba(21, 21, 21, 0.92), rgba(191, 126, 70, 0.84)),
-    url("/eq-wallpaper-1.jpg");
+    var(--eq-wallpaper);
   background-position: center;
   background-size: cover;
 }

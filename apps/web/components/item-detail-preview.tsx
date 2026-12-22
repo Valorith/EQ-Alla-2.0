@@ -175,7 +175,16 @@ function EffectBlock({
   );
 }
 
-export function ItemDetailPreview({ item, className = "" }: { item: ItemDetail; className?: string }) {
+export function ItemDetailPreview({
+  item,
+  className = "",
+  headingLevel: Heading = "h2"
+}: {
+  item: ItemDetail;
+  className?: string;
+  /** The item page uses this name as its page heading; the hover card does not. */
+  headingLevel?: "h1" | "h2";
+}) {
   const isWeapon = item.damage > 0;
   const classDisplay = abbreviateClassDisplay(item.classDisplay);
   const raceDisplay = abbreviateRaceDisplay(item.raceDisplay);
@@ -263,7 +272,7 @@ export function ItemDetailPreview({ item, className = "" }: { item: ItemDetail; 
             <ItemIcon icon={item.icon} name={item.name} size="xs" />
           </div>
           <div className="min-w-0 space-y-1.5">
-            <h2 className="text-[21px] font-medium leading-tight tracking-[-0.03em] text-[#f2ead9]">{item.name}</h2>
+            <Heading className="text-[21px] font-medium leading-tight tracking-[-0.03em] text-[#f2ead9]">{item.name}</Heading>
             <div className="space-y-px text-[14px] leading-5 text-[#e6e0d2]">
               {item.flags.length > 0 ? (
                 <div className="flex flex-wrap gap-x-1">

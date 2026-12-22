@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowRight, FlaskConical, Package2, RotateCcw, ShieldCheck, Wrench } from "lucide-react";
+import { parseRecordId } from "@eq-alla/data";
 import { Breadcrumbs } from "../../../components/breadcrumbs";
 import { loadRecipeDetail } from "../../../components/detail-loaders";
 import { buildNotFoundMetadata, buildPageMetadata, joinDescriptionParts } from "../../../components/page-metadata";
@@ -13,7 +14,8 @@ type RecipeDetailPageProps = {
 
 export async function generateMetadata({ params }: RecipeDetailPageProps) {
   const { id } = await params;
-  const recipe = await loadRecipeDetail(Number(id));
+  const recordId = parseRecordId(id);
+  const recipe = recordId ? await loadRecipeDetail(recordId) : null;
 
   if (!recipe) {
     return buildNotFoundMetadata("Recipe");
@@ -126,7 +128,8 @@ function UndiscoveredBadge() {
 
 export default async function RecipeDetailPage({ params }: RecipeDetailPageProps) {
   const { id } = await params;
-  const recipe = await loadRecipeDetail(Number(id));
+  const recordId = parseRecordId(id);
+  const recipe = recordId ? await loadRecipeDetail(recordId) : null;
 
   if (!recipe) notFound();
 

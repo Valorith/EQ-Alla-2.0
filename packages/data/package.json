@@ -13,7 +13,8 @@
     "./aug-recommendations": "./src/aug-recommendations.ts",
     "./aug-optimizer": "./src/aug-optimizer.ts",
     "./item-types": "./src/item-types.ts",
-    "./legacy-routes": "./src/legacy-routes.ts"
+    "./legacy-routes": "./src/legacy-routes.ts",
+    "./result-limits": "./src/result-limits.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit"

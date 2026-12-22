@@ -1,6 +1,9 @@
 import Redis, { type RedisOptions } from "ioredis";
 import { env } from "./env";
 
+// Keys come from user input (search text, record IDs), so without a cap a crawler
+// walking the catalog would grow this map until the process ran out of memory.
+export const memoryCacheMaxEntries = 400;
 const memory = new Map<string, { expiresAt: number; value: unknown }>();
 const inFlight = new Map<string, Promise<unknown>>();
 
@@ -101,6 +104,8 @@ export async function cacheGet<T>(key: string): Promise<T | null> {
     return null;
   }
 
+  memory.delete(key);
+  memory.set(key, entry);
   return entry.value as T;
 }
 
@@ -121,10 +126,34 @@ export async function cacheSet<T>(key: string, value: T, ttlSeconds: number) {
     }
   }
 
+  // Re-inserting moves the key to the end, keeping the map in recency order.
+  memory.delete(key);
   memory.set(key, {
     expiresAt: Date.now() + ttlSeconds * 1_000,
     value
   });
+  pruneMemoryCache();
+}
+
+/** Lets tests that swap configuration between calls start from a clean slate. */
+export function clearMemoryCache() {
+  memory.clear();
+}
+
+function pruneMemoryCache() {
+  if (memory.size <= memoryCacheMaxEntries) {
+    return;
+  }
+
+  const now = Date.now();
+  for (const [key, entry] of memory) {
+    if (entry.expiresAt < now) memory.delete(key);
+  }
+
+  for (const key of memory.keys()) {
+    if (memory.size <= memoryCacheMaxEntries) return;
+    memory.delete(key);
+  }
 }
 
 export async function cacheGetOrResolve<T>(key: string, ttlSeconds: number, resolve: () => Promise<T>) {
@@ -142,7 +171,11 @@ export async function cacheGetOrResolve<T>(key: string, ttlSeconds: number, reso
   const pending = (async () => {
     try {
       const value = await resolve();
-      await cacheSet(key, value, ttlSeconds);
+      // "Not found" is left uncached: it has no JSON form for Redis, and caching it
+      // would let requests for made-up IDs evict real records.
+      if (value !== undefined && value !== null) {
+        await cacheSet(key, value, ttlSeconds);
+      }
       return value;
     } finally {
       inFlight.delete(key);

@@ -1,17 +1,9 @@
-import { NextResponse } from "next/server";
 import { searchCatalog } from "@eq-alla/data";
+import { respondWithCatalog } from "../respond";
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
-  const q = searchParams.get("q") ?? "";
-  const data = q ? await searchCatalog(q) : [];
+  const q = (searchParams.get("q") ?? "").trim();
 
-  return NextResponse.json(
-    { data },
-    {
-      headers: {
-        "Cache-Control": "public, max-age=30, stale-while-revalidate=120"
-      }
-    }
-  );
+  return respondWithCatalog("Catalog search", () => q ? searchCatalog(q) : []);
 }

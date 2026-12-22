@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { parseRecordId } from "@eq-alla/data";
 import { Breadcrumbs } from "../../../components/breadcrumbs";
 import { loadPetDetail } from "../../../components/detail-loaders";
 import { buildNotFoundMetadata, buildPageMetadata, joinDescriptionParts } from "../../../components/page-metadata";
@@ -11,7 +12,8 @@ type PetDetailPageProps = {
 
 export async function generateMetadata({ params }: PetDetailPageProps) {
   const { id } = await params;
-  const pet = await loadPetDetail(Number(id));
+  const recordId = parseRecordId(id);
+  const pet = recordId ? await loadPetDetail(recordId) : null;
 
   if (!pet) {
     return buildNotFoundMetadata("Pet");
@@ -28,7 +30,8 @@ export async function generateMetadata({ params }: PetDetailPageProps) {
 
 export default async function PetDetailPage({ params }: PetDetailPageProps) {
   const { id } = await params;
-  const pet = await loadPetDetail(Number(id));
+  const recordId = parseRecordId(id);
+  const pet = recordId ? await loadPetDetail(recordId) : null;
 
   if (!pet) notFound();
 

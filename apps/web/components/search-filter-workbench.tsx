@@ -58,10 +58,10 @@ export function FilterWorkbench({
       className={`eq-filter-workbench relative z-20 ${className}`.trim()}
       allowOverflow
       right={
-        <span className="inline-flex items-center gap-2 text-xs font-medium text-[#ccb594]">
+        status ? <span className="inline-flex items-center gap-2 text-xs font-medium text-[#ccb594]">
           <span className={`size-1.5 rounded-full ${status === "Filters applied" ? "bg-emerald-400" : "bg-[#d7a45f]"}`} />
           {status}
-        </span>
+        </span> : null
       }
     >
       <form
@@ -73,15 +73,15 @@ export function FilterWorkbench({
       >
         <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
           {primary}
-          <div className="grid grid-cols-2 gap-2 sm:flex">
-            <Button type="submit" className="min-h-11 gap-2 px-5">
+          <div className="flex gap-2">
+            <Button type="submit" className="min-h-11 flex-1 gap-2 px-5 sm:flex-none">
               <Search className="size-4" />
               Search
             </Button>
             <Button
               type="button"
               variant="outline"
-              className="min-h-11 gap-2 px-4"
+              className="min-h-11 flex-1 gap-2 whitespace-nowrap px-4 sm:flex-none"
               aria-expanded={expanded}
               onClick={() => onExpandedChange(!expanded)}
             >
@@ -102,7 +102,9 @@ export function FilterWorkbench({
         <div className="flex min-h-8 flex-wrap items-center gap-2 border-t border-white/8 pt-4">
           {appliedFilters.length > 0 ? (
             <>
-              <span className="mr-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#9f8e79]">Applied</span>
+              <span className="mr-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#9f8e79]">
+                {status.startsWith("Press") ? "Selected" : "Applied"}
+              </span>
               {appliedFilters.map((filter) => (
                 <button
                   key={filter.key}
@@ -183,7 +185,7 @@ export function FilterGroup({
           {icon}
         </span>
         <div>
-          <h4 className="text-sm font-semibold text-[#f1e8d6]">{title}</h4>
+          <h3 className="text-sm font-semibold text-[#f1e8d6]">{title}</h3>
           <p className="mt-0.5 text-xs leading-5 text-[#918572]">{description}</p>
         </div>
       </div>

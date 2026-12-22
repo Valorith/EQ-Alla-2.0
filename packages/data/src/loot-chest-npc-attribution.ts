@@ -178,3 +178,8 @@ export function getLootChestSourceNpcIdsForZoneShortName(zoneShortName: string) 
     .filter((entry) => entry.zoneShortName === normalizedZoneShortName)
     .map((entry) => entry.sourceNpcId);
 }
+
+/** Every NPC credited with a loot chest, for searches that start from the zone. */
+export function listLootChestSourceNpcIds() {
+  return loadLootChestNpcAttribution().map((entry) => entry.sourceNpcId);
+}

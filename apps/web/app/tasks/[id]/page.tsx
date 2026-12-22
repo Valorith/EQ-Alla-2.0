@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getTaskDetail } from "@eq-alla/data";
+import { getTaskDetail, parseRecordId } from "@eq-alla/data";
 import { Breadcrumbs } from "../../../components/breadcrumbs";
 import { buildNotFoundMetadata, buildPageMetadata, joinDescriptionParts } from "../../../components/page-metadata";
 import { DefinitionGrid, PageHero, SectionCard } from "../../../components/catalog-shell";
@@ -11,7 +11,8 @@ type TaskDetailPageProps = {
 
 export async function generateMetadata({ params }: TaskDetailPageProps) {
   const { id } = await params;
-  const task = getTaskDetail(Number(id));
+  const recordId = parseRecordId(id);
+  const task = recordId ? getTaskDetail(recordId) : null;
 
   if (!task) {
     return buildNotFoundMetadata("Task");
@@ -28,7 +29,8 @@ export async function generateMetadata({ params }: TaskDetailPageProps) {
 
 export default async function TaskDetailPage({ params }: TaskDetailPageProps) {
   const { id } = await params;
-  const task = getTaskDetail(Number(id));
+  const recordId = parseRecordId(id);
+  const task = recordId ? getTaskDetail(recordId) : null;
 
   if (!task) notFound();
 

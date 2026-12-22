@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
+import { parseRecordId } from "@eq-alla/data";
 import { Breadcrumbs } from "../../../components/breadcrumbs";
 import { loadNpcDetail } from "../../../components/detail-loaders";
 import { buildNotFoundMetadata, buildPageMetadata, joinDescriptionParts } from "../../../components/page-metadata";
@@ -50,7 +51,8 @@ function BulletList({
 
 export async function generateMetadata({ params }: NpcDetailPageProps) {
   const { id } = await params;
-  const npc = await loadNpcDetail(Number(id));
+  const recordId = parseRecordId(id);
+  const npc = recordId ? await loadNpcDetail(recordId) : null;
 
   if (!npc) {
     return buildNotFoundMetadata("NPC");
@@ -70,7 +72,8 @@ export async function generateMetadata({ params }: NpcDetailPageProps) {
 
 export default async function NpcDetailPage({ params }: NpcDetailPageProps) {
   const { id } = await params;
-  const npc = await loadNpcDetail(Number(id));
+  const recordId = parseRecordId(id);
+  const npc = recordId ? await loadNpcDetail(recordId) : null;
   const useAiNpcModels = process.env.NPC_MODEL_ASSET_SET === "ai";
   const npcModelFallbackAssetBaseUrls = useAiNpcModels
     ? ["/assets/npc-models", "https://cdn.jsdelivr.net/gh/EQEmuTools/eq-asset-preview@master/assets/npc_models"]

@@ -1,14 +1,5 @@
-import { NextResponse } from "next/server";
 import { listItems } from "@eq-alla/data";
-
-const itemSearchRouteTimeoutMs = 15_000;
-
-function optionalNumber(searchParams: URLSearchParams, key: string) {
-  const value = searchParams.get(key);
-  if (!value) return undefined;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : undefined;
-}
+import { optionalNumber, respondWithCatalog } from "../respond";
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -45,46 +36,9 @@ export async function GET(request: Request) {
   const minAccuracy = optionalNumber(searchParams, "minAccuracy");
   const minSpellDamage = optionalNumber(searchParams, "minSpellDamage");
   const minHealAmount = optionalNumber(searchParams, "minHealAmount");
-  let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
 
-  try {
-    const data = await Promise.race([
-      listItems({
-        q,
-        classNames,
-        races,
-        slots,
-        type,
-        source,
-        tradeable,
-        minLevel,
-        maxLevel,
-        minAc,
-        minHp,
-        minMana,
-        minDamage,
-        maxDelay,
-        minStr, minSta, minAgi, minDex, minInt, minWis, minCha,
-        minMr, minFr, minCr, minDr, minPr, minCorruption,
-        minAttack, minHaste, minAccuracy, minSpellDamage, minHealAmount
-      }),
-      new Promise<never>((_, reject) => {
-        timeoutHandle = setTimeout(() => reject(new Error(`Item search timed out after ${itemSearchRouteTimeoutMs}ms`)), itemSearchRouteTimeoutMs);
-      })
-    ]);
-
-    return NextResponse.json(
-      { data },
-      {
-        headers: {
-          "Cache-Control": "public, max-age=30, stale-while-revalidate=120"
-        }
-      }
-    );
-  } catch (error) {
-    const isTimeout = error instanceof Error && error.message.includes("timed out");
-
-    console.error("Item search request failed", {
+  return respondWithCatalog("Item search", () =>
+    listItems({
       q,
       classNames,
       races,
@@ -101,24 +55,7 @@ export async function GET(request: Request) {
       maxDelay,
       minStr, minSta, minAgi, minDex, minInt, minWis, minCha,
       minMr, minFr, minCr, minDr, minPr, minCorruption,
-      minAttack, minHaste, minAccuracy, minSpellDamage, minHealAmount,
-      error
-    });
-
-    return NextResponse.json(
-      {
-        error: isTimeout ? "Item search timed out." : "Item search failed."
-      },
-      {
-        status: isTimeout ? 504 : 500,
-        headers: {
-          "Cache-Control": "no-store"
-        }
-      }
-    );
-  } finally {
-    if (timeoutHandle) {
-      clearTimeout(timeoutHandle);
-    }
-  }
+      minAttack, minHaste, minAccuracy, minSpellDamage, minHealAmount
+    })
+  );
 }

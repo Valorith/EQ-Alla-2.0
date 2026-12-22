@@ -201,7 +201,7 @@ export default async function ZoneDetailPage({ params, searchParams }: ZoneDetai
               </div>
             </div>
 
-            <dl className="grid gap-x-8 gap-y-5 border-y border-white/10 py-5 sm:grid-cols-2 xl:grid-cols-3">
+            <dl className="grid grid-cols-2 gap-x-6 gap-y-5 border-y border-white/10 py-5 sm:gap-x-8 xl:grid-cols-3">
               <FactBlock label="Recommended Range" value={zone.levelRange} />
               <FactBlock label="Encounter Spread" value={zone.encounterRange} />
               <FactBlock label="Safe Point" value={zone.safePoint} />

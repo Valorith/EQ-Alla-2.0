@@ -17,4 +17,4 @@ export const headingLinkClass =
   "font-semibold text-[#d9c391] underline decoration-[1.5px] underline-offset-2 transition hover:text-[#ecd6a3] hover:decoration-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d9c391]/35";
 
 export const rowLinkClass =
-  "font-medium text-[#f1e8d6] underline decoration-[#c9a772]/0 underline-offset-2 transition hover:text-[#fff5e2] hover:decoration-[#c9a772]/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c9a772]/40";
+  "font-medium text-[#f1e8d6] underline decoration-[#c9a772]/40 underline-offset-[3px] transition hover:text-[#fff5e2] hover:decoration-[#c9a772] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c9a772]/40";

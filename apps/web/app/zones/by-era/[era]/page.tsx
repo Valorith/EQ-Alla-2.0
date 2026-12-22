@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
-import { getZonesByEra, resolveZoneEraLabel } from "@eq-alla/data";
+import { getZonesByEra, resolveZoneEra } from "@eq-alla/data";
 import { Breadcrumbs } from "../../../../components/breadcrumbs";
-import { buildPageMetadata } from "../../../../components/page-metadata";
+import { buildNotFoundMetadata, buildPageMetadata } from "../../../../components/page-metadata";
 import { PageHero, SectionCard } from "../../../../components/catalog-shell";
 import { ZonesByEraTable } from "./zones-by-era-table";
 
@@ -11,27 +11,27 @@ type ZonesByEraDetailPageProps = {
   params: Promise<{ era: string }>;
 };
 
-function titleCase(input: string) {
-  return input
-    .split(/[-_ ]+/)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ");
-}
-
 export async function generateMetadata({ params }: ZonesByEraDetailPageProps) {
   const { era } = await params;
-  const normalizedEra = resolveZoneEraLabel(era) || titleCase(era);
+  const normalizedEra = resolveZoneEra(era)?.label;
+
+  if (!normalizedEra) {
+    return buildNotFoundMetadata("Expansion");
+  }
 
   return buildPageMetadata({
     title: `${normalizedEra} Zones`,
-    description: `Every EverQuest zone mapped to the ${normalizedEra} expansion, with level ranges and zone connections.`,
+    description: `Every EverQuest zone mapped to the ${normalizedEra} expansion, with suggested levels.`,
     path: `/zones/by-era/${era}`
   });
 }
 
 export default async function ZonesByEraDetailPage({ params }: ZonesByEraDetailPageProps) {
   const { era } = await params;
-  const normalizedEra = resolveZoneEraLabel(era) || titleCase(era);
+  const normalizedEra = resolveZoneEra(era)?.label;
+
+  if (!normalizedEra) notFound();
+
   const zones = await getZonesByEra(normalizedEra);
 
   if (zones.length === 0) notFound();
@@ -41,12 +41,12 @@ export default async function ZonesByEraDetailPage({ params }: ZonesByEraDetailP
       <Breadcrumbs
         entries={[
           { label: "Zones", href: "/zones" },
-          { label: "By Expansion", href: "/zones/by-era" },
+          { label: "By Era", href: "/zones/by-era" },
           { label: normalizedEra }
         ]}
       />
-      <PageHero eyebrow="Zones" title={`${normalizedEra} Zones`} description="All zones mapped to this expansion value in the current catalog." />
-      <SectionCard title={`${zones.length} zones`}>
+      <PageHero eyebrow="Zones" title={`${normalizedEra} Zones`} description="Every zone from this expansion, with the levels it suits." />
+      <SectionCard title={`${zones.length} ${zones.length === 1 ? "zone" : "zones"}`}>
         <ZonesByEraTable zones={zones} />
       </SectionCard>
     </>

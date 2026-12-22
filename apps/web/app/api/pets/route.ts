@@ -1,5 +1,5 @@
-import { NextResponse } from "next/server";
 import { listPets } from "@eq-alla/data";
+import { respondWithCatalog } from "../respond";
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -10,14 +10,6 @@ export async function GET(request: Request) {
     : legacyClass
       ? [legacyClass]
       : [];
-  const data = await listPets({ classNames, className: classNames[0] });
 
-  return NextResponse.json(
-    { data },
-    {
-      headers: {
-        "Cache-Control": "public, max-age=30, stale-while-revalidate=120"
-      }
-    }
-  );
+  return respondWithCatalog("Pet search", () => listPets({ classNames, className: classNames[0] }));
 }

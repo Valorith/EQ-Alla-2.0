@@ -22,14 +22,14 @@ export default async function ZonesByLevelPage() {
       <PageHero
         eyebrow="Zones"
         title="Zones by Level"
-        description="Approximate hunting bands based on the distinct creature types found in each zone. This view bins live NPC levels into 5-level ranges so mixed-service zones like East Commons read more cleanly than a raw min/max field."
+        description="Find somewhere to hunt at your level, based on the creatures that live in each zone."
       />
 
       <SectionCard
         title="Zone progression"
         right={
           <p className="max-w-xl text-sm leading-6 text-[#b8ab94]">
-            Numbers show distinct NPC types in each 5-level band. Level 1 trigger NPCs and invisible men are excluded to keep the table closer to actual playable content.
+            Each number is how many kinds of creature a zone has in that level band.
           </p>
         }
       >

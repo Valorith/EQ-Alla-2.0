@@ -285,7 +285,7 @@ Optional cache variables:
 
 Site URL notes:
 
-- if `EQ_SITE_URL` is not set, the app will automatically use Railway's `RAILWAY_PUBLIC_DOMAIN`
+- if `EQ_SITE_URL` is not set, or still points at localhost, the app will automatically use Railway's `RAILWAY_PUBLIC_DOMAIN`
 - `EQ_SITE_HOST` is not needed on Railway
 
 ### Railway notes
