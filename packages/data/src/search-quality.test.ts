@@ -59,6 +59,12 @@ describe("catalog search quality", () => {
     expect(hits.find((hit) => hit.type === "npc")?.id).toBe(String(npc.id));
   });
 
+  it("marks a zone found by its numeric ID", async () => {
+    const [zone] = await listZones({ q: "qeynos" });
+    const hits = await searchCatalog(String(zone.id));
+    expect(hits.some((hit) => hit.type === "zone" && hit.recordId === String(zone.id))).toBe(true);
+  });
+
   it("answers broad NPC filters without a name quickly", async () => {
     const startedAt = performance.now();
     const [byZone, byLevel, byRace] = await Promise.all([

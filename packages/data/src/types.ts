@@ -11,6 +11,8 @@ export type SearchEntityType =
 
 export type SearchHit = {
   id: string;
+  /** Numeric record ID, for types whose `id` is something else. */
+  recordId?: string;
   type: SearchEntityType;
   title: string;
   href: string;

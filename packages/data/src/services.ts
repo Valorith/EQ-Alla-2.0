@@ -3640,8 +3640,8 @@ export async function searchCatalog(query: string): Promise<SearchHit[]> {
         limit ${catalogSearchTypeLimit}
       `.execute(db!),
       collectCatalogNpcHits(query, npcSearchPatterns),
-      sql<{ short_name: string; long_name: string; expansion: number; min_level: number; max_level: number }>`
-        select short_name, long_name, expansion, min_level, max_level
+      sql<{ zoneidnumber: number; short_name: string; long_name: string; expansion: number; min_level: number; max_level: number }>`
+        select zoneidnumber, short_name, long_name, expansion, min_level, max_level
         from zone
         where coalesce(version, 0) = 0
           and coalesce(min_status, 0) <= ${publicZoneStatusCeiling}
@@ -3699,6 +3699,7 @@ export async function searchCatalog(query: string): Promise<SearchHit[]> {
     for (const row of zoneRows.rows) {
       dbHits.push({
         id: row.short_name,
+        recordId: String(row.zoneidnumber),
         type: "zone",
         title: row.long_name,
         href: `/zones/${row.short_name}`,
