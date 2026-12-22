@@ -142,7 +142,10 @@ export function TaskSearchClient({ initialQuery }: TaskSearchClientProps) {
   useEffect(() => {
     const nextKey = buildSearchKey(initialQuery);
 
-    setQuery(initialQuery);
+    // Clearing already emptied the form, so keep anything typed since then.
+    if (nextKey || currentUrlKeyRef.current) {
+      setQuery(initialQuery);
+    }
     currentUrlKeyRef.current = nextKey;
     abortRef.current?.abort();
 

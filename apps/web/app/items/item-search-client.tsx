@@ -287,7 +287,10 @@ export function ItemSearchClient({ initialFilters, initialItems, initialResultsR
   useEffect(() => {
     const nextKey = buildSearchParams(initialFilters).toString();
 
-    setFilters(initialFilters);
+    // Clearing already emptied the form, so keep anything typed since then.
+    if (nextKey || currentUrlKeyRef.current) {
+      setFilters(initialFilters);
+    }
     if (hasActiveFilters({ ...initialFilters, q: "" })) {
       setFiltersExpanded(true);
     }

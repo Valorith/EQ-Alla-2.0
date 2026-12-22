@@ -174,7 +174,10 @@ export function RecipeSearchClient({ initialQuery, initialTradeskill, initialMin
     };
     const nextKey = buildSearchParams(nextFilters).toString();
 
-    setFilters(nextFilters);
+    // Clearing already emptied the form, so keep anything typed since then.
+    if (nextKey || currentUrlKeyRef.current) {
+      setFilters(nextFilters);
+    }
     currentUrlKeyRef.current = nextKey;
     abortRef.current?.abort();
 

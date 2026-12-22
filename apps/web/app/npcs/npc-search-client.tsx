@@ -217,7 +217,10 @@ export function NpcSearchClient({ mode, initialFilters }: NpcSearchClientProps) 
   useEffect(() => {
     const nextKey = buildSearchParams(initialFilters, mode).toString();
 
-    setFilters(initialFilters);
+    // Clearing already emptied the form, so keep anything typed since then.
+    if (nextKey || currentUrlKeyRef.current) {
+      setFilters(initialFilters);
+    }
     if (hasActiveFilters({ ...initialFilters, q: "" })) {
       setFiltersExpanded(true);
     }

@@ -202,3 +202,33 @@ test("numeric searches open on the record with that ID", async ({ page }) => {
   await page.goto("/?q=1001");
   await expect(page.locator('#main-content a[href$="/1001"]').first()).toBeVisible({ timeout: 20_000 });
 });
+
+for (const [path, field] of [
+  ["/items?q=cloak", "Item name or ID"],
+  ["/npcs?q=guard", "NPC name or ID"]
+] as const) {
+  test(`text typed while ${path} is clearing is kept`, async ({ page }) => {
+    await page.goto(path);
+    await expect(page.locator("#main-content tbody a").first()).toBeVisible({ timeout: 20_000 });
+
+    // Locally the navigation lands too quickly to type in the gap.
+    await page.route(/_rsc=/, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      await route.continue();
+    });
+    await page.getByRole("button", { name: /Remove Name/ }).click();
+    const input = page.getByRole("searchbox", { name: field });
+    await input.fill("abc");
+    await expect(page).not.toHaveURL(/q=/);
+    await page.waitForTimeout(500);
+    await expect(input).toHaveValue("abc");
+  });
+}
+
+test("back restores the search that was cleared", async ({ page }) => {
+  await page.goto("/npcs?q=guard");
+  await page.getByRole("button", { name: /Remove Name/ }).click();
+  await expect(page).not.toHaveURL(/q=/);
+  await page.goBack();
+  await expect(page.getByRole("searchbox", { name: "NPC name or ID" })).toHaveValue("guard");
+});
