@@ -5,12 +5,14 @@ import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import type { NpcSummary } from "@eq-alla/data";
 import { bodyTypeNames } from "@eq-alla/data/body-type-names";
+import { resultLimits } from "@eq-alla/data/result-limits";
 import { itemClassFilterOptions } from "@eq-alla/data/item-search-filters";
 import { Input, rowLinkClass } from "@eq-alla/ui";
 import { Activity, MapPin, Swords, Users } from "lucide-react";
 import { ClassLoadingIndicator } from "../../components/class-loading-indicator";
 import { PaginationControls, SearchPrompt, SectionCard, SimpleTable, TableSkeleton } from "../../components/catalog-shell";
 import { SearchErrorNotice } from "../../components/search-error-notice";
+import { describeResultCount, describeSearchStatus, ResultLimitNotice } from "../../components/search-results";
 import {
   FilterField,
   FilterGroup,
@@ -245,19 +247,35 @@ export function NpcSearchClient({ mode, initialFilters }: NpcSearchClientProps) 
     setFilters((current) => ({ ...current, [key]: value }));
   };
 
-  const submitSearch = () => {
-    if (!hasActiveFilters(filters)) return;
+  // Removing a chip from an applied search re-runs it straight away. Before the
+  // first search the chips only describe the draft, so there is nothing to re-run.
+  const removeFilter = (key: keyof NpcFilters) => {
+    const nextFilters = { ...filters, [key]: "" };
+    if (!currentUrlKeyRef.current) {
+      setFilters(nextFilters);
+    } else if (hasActiveFilters(nextFilters)) {
+      setFilters(nextFilters);
+      navigateToFilters(nextFilters);
+    } else {
+      clearFilters();
+    }
+  };
 
-    const nextKey = buildSearchParams(filters, mode).toString();
-    const nextHref = nextKey ? `${pathname}?${nextKey}` : pathname;
+  const navigateToFilters = (nextFilters: NpcFilters) => {
+    const nextKey = buildSearchParams(nextFilters, mode).toString();
 
     if (nextKey !== currentUrlKeyRef.current) {
       currentUrlKeyRef.current = nextKey;
-      router.replace(nextHref, { scroll: false });
+      setIsFetching(true);
+      router.push(`${pathname}?${nextKey}`, { scroll: false });
       return;
     }
 
     setSubmitCount((current) => current + 1);
+  };
+
+  const submitSearch = () => {
+    if (hasActiveFilters(filters)) navigateToFilters(filters);
   };
 
   const clearFilters = () => {
@@ -282,7 +300,7 @@ export function NpcSearchClient({ mode, initialFilters }: NpcSearchClientProps) 
     setResolutionMeta(null);
     resetPage();
     currentUrlKeyRef.current = "";
-    router.replace(pathname, { scroll: false });
+    router.push(pathname, { scroll: false });
   };
 
   useEffect(() => {
@@ -342,7 +360,7 @@ export function NpcSearchClient({ mode, initialFilters }: NpcSearchClientProps) 
       } catch (searchError) {
         if (controller.signal.aborted) return;
         console.error(searchError);
-        setError("Could not refresh NPC results. Showing the last successful search.");
+        setError("Could not load NPC results. Check your connection and try again.");
       } finally {
         if (abortRef.current === controller) {
           abortRef.current = null;
@@ -365,35 +383,40 @@ export function NpcSearchClient({ mode, initialFilters }: NpcSearchClientProps) 
   const resultTitle = showResults
     ? isFetching && results.length === 0
       ? "Loading NPCs"
-      : `${results.length} matching ${results.length === 1 ? "NPC" : "NPCs"}`
+      : describeResultCount(results.length, "matching NPC", "matching NPCs", resultLimits.npcs)
     : "Results";
-  const statusLabel = isFetching ? "Refreshing results..." : draftKey === displayKey && displayKey ? "Filters applied" : "Press Search to apply filters";
+  const statusLabel = describeSearchStatus({
+    hasError: Boolean(error),
+    isFetching,
+    isApplied: Boolean(displayKey) && draftKey === displayKey,
+    hasFilters: hasActiveFilters(filters)
+  });
   const resolvedTiming =
     resolutionMeta && resolutionMeta.key === displayKey && !isFetching
       ? `Loaded in ${formatDuration(resolutionMeta.durationMs)}${resolutionMeta.source === "cache" ? " from cache" : ""}`
       : null;
   const appliedFilters: AppliedFilter[] = [
     ...(filters.q.trim()
-      ? [{ key: "q", label: `Name or ID: ${filters.q.trim()}`, onRemove: () => setFilter("q", "") }]
+      ? [{ key: "q", label: `Name or ID: ${filters.q.trim()}`, onRemove: () => removeFilter("q") }]
       : []),
-    ...(filters.zone.trim() ? [{ key: "zone", label: `Zone: ${filters.zone.trim()}`, onRemove: () => setFilter("zone", "") }] : []),
-    ...(filters.race.trim() ? [{ key: "race", label: `Race: ${filters.race.trim()}`, onRemove: () => setFilter("race", "") }] : []),
+    ...(filters.zone.trim() ? [{ key: "zone", label: `Zone: ${filters.zone.trim()}`, onRemove: () => removeFilter("zone") }] : []),
+    ...(filters.race.trim() ? [{ key: "race", label: `Race: ${filters.race.trim()}`, onRemove: () => removeFilter("race") }] : []),
     ...(filters.className
-      ? [{ key: "class", label: `Class: ${filters.className}`, onRemove: () => setFilter("className", "") }]
+      ? [{ key: "class", label: `Class: ${filters.className}`, onRemove: () => removeFilter("className") }]
       : []),
     ...(filters.bodyType
-      ? [{ key: "bodyType", label: `Body: ${filters.bodyType}`, onRemove: () => setFilter("bodyType", "") }]
+      ? [{ key: "bodyType", label: `Body: ${filters.bodyType}`, onRemove: () => removeFilter("bodyType") }]
       : []),
-    ...(filters.minLevel ? [{ key: "minLevel", label: `Level ≥ ${filters.minLevel}`, onRemove: () => setFilter("minLevel", "") }] : []),
-    ...(filters.maxLevel ? [{ key: "maxLevel", label: `Level ≤ ${filters.maxLevel}`, onRemove: () => setFilter("maxLevel", "") }] : []),
-    ...(filters.minHp ? [{ key: "minHp", label: `HP ≥ ${filters.minHp}`, onRemove: () => setFilter("minHp", "") }] : []),
-    ...(filters.maxHp ? [{ key: "maxHp", label: `HP ≤ ${filters.maxHp}`, onRemove: () => setFilter("maxHp", "") }] : []),
+    ...(filters.minLevel ? [{ key: "minLevel", label: `Level ≥ ${filters.minLevel}`, onRemove: () => removeFilter("minLevel") }] : []),
+    ...(filters.maxLevel ? [{ key: "maxLevel", label: `Level ≤ ${filters.maxLevel}`, onRemove: () => removeFilter("maxLevel") }] : []),
+    ...(filters.minHp ? [{ key: "minHp", label: `HP ≥ ${filters.minHp}`, onRemove: () => removeFilter("minHp") }] : []),
+    ...(filters.maxHp ? [{ key: "maxHp", label: `HP ≤ ${filters.maxHp}`, onRemove: () => removeFilter("maxHp") }] : []),
     ...(filters.named
       ? [
           {
             key: "named",
             label: filters.named === "true" ? "Named NPCs" : "Common NPCs",
-            onRemove: () => setFilter("named", "")
+            onRemove: () => removeFilter("named")
           }
         ]
       : []),
@@ -402,7 +425,7 @@ export function NpcSearchClient({ mode, initialFilters }: NpcSearchClientProps) 
           {
             key: "merchant",
             label: filters.merchant === "true" ? "Merchants" : "Non-merchants",
-            onRemove: () => setFilter("merchant", "")
+            onRemove: () => removeFilter("merchant")
           }
         ]
       : [])
@@ -537,72 +560,76 @@ export function NpcSearchClient({ mode, initialFilters }: NpcSearchClientProps) 
         />
       ) : null}
 
-      <SectionCard title={resultTitle} announceTitle>
-        <div className="relative">
-          {showResults && results.length > 0 ? (
-            <div className={isFetching ? "transition duration-200 opacity-40 blur-[2px]" : undefined}>
-              <SimpleTable
-                columns={npcTableColumnLabels}
-                stickyColumnIndex={0}
-                sort={tableSort}
-                rowKeys={pagedResults.map((npc) => npc.id)}
-                rows={pagedResults.map((npc) => [
-                  <Link key={npc.id} href={`/npcs/${npc.id}`} className={rowLinkClass}>
-                    {npc.name}
-                  </Link>,
-                  npc.level,
-                  npc.race,
-                  npc.klass,
-                  npc.zone,
-                  npc.hp ? npc.hp.toLocaleString() : "—",
-                  <span
-                    key={`${npc.id}-kind`}
-                    className={`inline-flex rounded-full border px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] ${
-                      npc.merchant
-                        ? "border-sky-400/20 bg-sky-400/8 text-sky-200"
-                        : npc.named
-                          ? "border-[#d7a45f]/25 bg-[#d7a45f]/9 text-[#e8c58a]"
-                          : "border-white/10 bg-white/5 text-[#aaa08f]"
-                    }`}
-                  >
-                    {npc.merchant ? "Merchant" : npc.named ? "Named" : "Common"}
-                  </span>,
-                  npc.id
-                ])}
-              />
-              <PaginationControls
-                currentPage={visiblePage}
-                totalPages={totalPages}
-                totalItems={results.length}
-                pageSize={npcResultsPerPage}
-                onPageChange={setPage}
-              />
-            </div>
-          ) : showResults ? (
-            isFetching ? (
-              <TableSkeleton columnCount={npcTableColumnLabels.length} />
-            ) : draftKey !== displayKey ? (
-              <SearchPrompt message="Press Search to apply these filters." />
+      {/* A failed search has no count to report; the notice above says what happened. */}
+      {error && results.length === 0 ? null : (
+        <SectionCard title={resultTitle} announceTitle>
+          <div className="relative">
+            {showResults && results.length > 0 ? (
+              <div className={isFetching ? "transition duration-200 opacity-40 blur-[2px]" : undefined}>
+                <ResultLimitNotice count={results.length} limit={resultLimits.npcs} noun="NPCs" />
+                <SimpleTable
+                  columns={npcTableColumnLabels}
+                  stickyColumnIndex={0}
+                  sort={tableSort}
+                  rowKeys={pagedResults.map((npc) => npc.id)}
+                  rows={pagedResults.map((npc) => [
+                    <Link key={npc.id} href={`/npcs/${npc.id}`} className={rowLinkClass}>
+                      {npc.name}
+                    </Link>,
+                    npc.level,
+                    npc.race,
+                    npc.klass,
+                    npc.zone,
+                    npc.hp ? npc.hp.toLocaleString() : "—",
+                    <span
+                      key={`${npc.id}-kind`}
+                      className={`inline-flex rounded-full border px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] ${
+                        npc.merchant
+                          ? "border-sky-400/20 bg-sky-400/8 text-sky-200"
+                          : npc.named
+                            ? "border-[#d7a45f]/25 bg-[#d7a45f]/9 text-[#e8c58a]"
+                            : "border-white/10 bg-white/5 text-[#aaa08f]"
+                      }`}
+                    >
+                      {npc.merchant ? "Merchant" : npc.named ? "Named" : "Common"}
+                    </span>,
+                    npc.id
+                  ])}
+                />
+                <PaginationControls
+                  currentPage={visiblePage}
+                  totalPages={totalPages}
+                  totalItems={results.length}
+                  pageSize={npcResultsPerPage}
+                  onPageChange={setPage}
+                />
+              </div>
+            ) : showResults ? (
+              isFetching ? (
+                <TableSkeleton columnCount={npcTableColumnLabels.length} />
+              ) : draftKey !== displayKey ? (
+                <SearchPrompt message="Press Search to apply these filters." />
+              ) : (
+                <SearchPrompt
+                  message="No NPCs matched this search."
+                  hint="Try a partial name, or clear the zone filter to search everywhere."
+                  action={{ label: "Clear filters", onClick: clearFilters }}
+                />
+              )
             ) : (
               <SearchPrompt
-                message="No NPCs matched this search."
-                hint="Try a partial name, or clear the zone filter to search everywhere."
-                action={{ label: "Clear filters", onClick: clearFilters }}
+                message="Enter an NPC name or ID, or open more filters to browse the bestiary."
+                hint="You can search by zone, race, class, body type, level, HP, named status, and merchant role."
               />
-            )
-          ) : (
-            <SearchPrompt
-              message="Enter an NPC name or ID, or open more filters to browse the bestiary."
-              hint="You can search by zone, race, class, body type, level, HP, named status, and merchant role."
-            />
-          )}
+            )}
 
-          {isFetching && results.length > 0 ? (
-            <ClassLoadingIndicator overlay message="Loading NPCs" detail="Checking spawns, zones, and named flags." />
-          ) : null}
-        </div>
-        {resolvedTiming ? <p className="pt-1 text-right text-[11px] uppercase tracking-[0.16em] text-[#9f8e79]">{resolvedTiming}</p> : null}
-      </SectionCard>
+            {isFetching && results.length > 0 ? (
+              <ClassLoadingIndicator overlay message="Loading NPCs" detail="Checking spawns, zones, and named flags." />
+            ) : null}
+          </div>
+          {resolvedTiming ? <p className="pt-1 text-right text-[11px] uppercase tracking-[0.16em] text-[#9f8e79]">{resolvedTiming}</p> : null}
+        </SectionCard>
+      )}
     </>
   );
 }

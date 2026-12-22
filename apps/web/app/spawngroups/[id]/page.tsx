@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { cache } from "react";
-import { getSpawnGroupDetail } from "@eq-alla/data";
+import { getSpawnGroupDetail, parseRecordId } from "@eq-alla/data";
 import { Breadcrumbs } from "../../../components/breadcrumbs";
 import { buildNotFoundMetadata, buildPageMetadata } from "../../../components/page-metadata";
 import { DefinitionGrid, LinkList, PageHero, SectionCard } from "../../../components/catalog-shell";
@@ -13,7 +13,8 @@ const loadSpawnGroupDetail = cache(getSpawnGroupDetail);
 
 export async function generateMetadata({ params }: SpawnGroupPageProps) {
   const { id } = await params;
-  const group = await loadSpawnGroupDetail(Number(id));
+  const recordId = parseRecordId(id);
+  const group = recordId ? await loadSpawnGroupDetail(recordId) : null;
 
   if (!group) {
     return buildNotFoundMetadata("Spawn group");
@@ -28,7 +29,8 @@ export async function generateMetadata({ params }: SpawnGroupPageProps) {
 
 export default async function SpawnGroupPage({ params }: SpawnGroupPageProps) {
   const { id } = await params;
-  const group = await loadSpawnGroupDetail(Number(id));
+  const recordId = parseRecordId(id);
+  const group = recordId ? await loadSpawnGroupDetail(recordId) : null;
 
   if (!group) notFound();
 

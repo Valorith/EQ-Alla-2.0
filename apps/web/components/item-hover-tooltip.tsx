@@ -19,6 +19,9 @@ type CursorPosition = {
   y: number;
 };
 
+// Long enough that sweeping the cursor down a list does not request every row.
+const hoverDelayMs = 120;
+
 const itemDetailCache = new Map<number, ItemDetail>();
 
 function unavailableCard(message: string) {
@@ -173,9 +176,10 @@ export function ItemHoverTooltip() {
     const controller = new AbortController();
     abortRef.current = controller;
     setItem(null);
-    setStatus("loading");
+    setStatus("idle");
 
-    void (async () => {
+    const timer = window.setTimeout(async () => {
+      setStatus("loading");
       try {
         const response = await fetch(`/api/items/${hoveredItem.id}`, { signal: controller.signal });
         const payload = (await response.json().catch(() => null)) as
@@ -206,9 +210,12 @@ export function ItemHoverTooltip() {
         console.error(error);
         setStatus("error");
       }
-    })();
+    }, hoverDelayMs);
 
-    return () => controller.abort();
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
   }, [hoveredItem]);
 
   useEffect(() => {

@@ -4,10 +4,12 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import type { RecipeSummary } from "@eq-alla/data";
+import { resultLimits } from "@eq-alla/data/result-limits";
 import { Button, Input, rowLinkClass } from "@eq-alla/ui";
 import { ClassLoadingIndicator } from "../../components/class-loading-indicator";
 import { PaginationControls, SearchPrompt, SectionCard, SelectField, SimpleTable, TableSkeleton } from "../../components/catalog-shell";
 import { SearchErrorNotice } from "../../components/search-error-notice";
+import { describeResultCount, describeSearchStatus, ResultLimitNotice, SearchStatus } from "../../components/search-results";
 import { waitForLoadingIndicator } from "../../components/loading-state";
 import { useTableSort, type TableSortColumn } from "../../components/table-sorting";
 import { useUrlPageState } from "../../components/url-list-state";
@@ -207,7 +209,8 @@ export function RecipeSearchClient({ initialQuery, initialTradeskill, initialMin
 
     if (nextKey !== currentUrlKeyRef.current) {
       currentUrlKeyRef.current = nextKey;
-      router.replace(nextHref, { scroll: false });
+      setIsFetching(true);
+      router.push(nextHref, { scroll: false });
       return;
     }
 
@@ -229,7 +232,7 @@ export function RecipeSearchClient({ initialQuery, initialTradeskill, initialMin
     setResolutionMeta(null);
     resetPage();
     currentUrlKeyRef.current = "";
-    router.replace(pathname, { scroll: false });
+    router.push(pathname, { scroll: false });
   };
 
   useEffect(() => {
@@ -289,7 +292,7 @@ export function RecipeSearchClient({ initialQuery, initialTradeskill, initialMin
       } catch (searchError) {
         if (controller.signal.aborted) return;
         console.error(searchError);
-        setError("Could not refresh recipe results. Showing the last successful search.");
+        setError("Could not load recipe results. Check your connection and try again.");
       } finally {
         if (abortRef.current === controller) {
           abortRef.current = null;
@@ -308,8 +311,13 @@ export function RecipeSearchClient({ initialQuery, initialTradeskill, initialMin
   const visiblePage = Math.min(page, totalPages);
   const pagedResults = sortedResults.slice((visiblePage - 1) * recipeResultsPerPage, visiblePage * recipeResultsPerPage);
   const showResults = hasQuery(filters) || isFetching || displayKey.length > 0;
-  const resultTitle = showResults ? (isFetching && results.length === 0 ? "Loading recipes" : `${results.length} recipes`) : "Results";
-  const statusLabel = isFetching ? "Refreshing results..." : buildSearchParams(filters).toString() === displayKey && displayKey ? "Filters applied" : "Press Search to apply filters";
+  const resultTitle = showResults ? (isFetching && results.length === 0 ? "Loading recipes" : describeResultCount(results.length, "recipe", "recipes", resultLimits.recipes)) : "Results";
+  const statusLabel = describeSearchStatus({
+    hasError: Boolean(error),
+    isFetching,
+    isApplied: Boolean(displayKey) && buildSearchParams(filters).toString() === displayKey,
+    hasFilters: hasQuery(filters)
+  });
   const resolvedTiming =
     resolutionMeta && resolutionMeta.key === displayKey && !isFetching
       ? `Loaded in ${formatDuration(resolutionMeta.durationMs)}${resolutionMeta.source === "cache" ? " from cache" : ""}`
@@ -321,10 +329,10 @@ export function RecipeSearchClient({ initialQuery, initialTradeskill, initialMin
 
   return (
     <>
-      <SectionCard title="Filters" right={<p className="text-xs font-medium text-[#ccb594]">{statusLabel}</p>}>
+      <SectionCard title="Filters" right={<SearchStatus>{statusLabel}</SearchStatus>}>
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           <label className="grid gap-2 text-sm">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/70">Recipe</span>
+            <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/70">Recipe name or ID</span>
             <Input
               name="q"
               type="search"
@@ -348,11 +356,11 @@ export function RecipeSearchClient({ initialQuery, initialTradeskill, initialMin
           />
           <label className="grid gap-2 text-sm">
             <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/70">Min trivial skill</span>
-            <Input name="minTrivial" value={filters.minTrivial} onChange={(event) => setFilter("minTrivial", event.target.value)} placeholder="0" />
+            <Input name="minTrivial" type="number" inputMode="numeric" min={0} value={filters.minTrivial} onChange={(event) => setFilter("minTrivial", event.target.value)} placeholder="Any" />
           </label>
           <label className="grid gap-2 text-sm">
             <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/70">Max trivial skill</span>
-            <Input name="maxTrivial" value={filters.maxTrivial} onChange={(event) => setFilter("maxTrivial", event.target.value)} placeholder="0" />
+            <Input name="maxTrivial" type="number" inputMode="numeric" min={0} value={filters.maxTrivial} onChange={(event) => setFilter("maxTrivial", event.target.value)} placeholder="Any" />
           </label>
           <div className="flex items-end gap-3 md:col-span-2 xl:col-span-4">
             <Button type="button" className="w-full sm:w-auto" onClick={submitSearch}>
@@ -373,54 +381,61 @@ export function RecipeSearchClient({ initialQuery, initialTradeskill, initialMin
         />
       ) : null}
 
-      <SectionCard title={resultTitle} announceTitle>
-        <div className="relative">
-          {showResults && results.length > 0 ? (
-            <div className={isFetching ? "transition duration-200 opacity-40 blur-[2px]" : undefined}>
-              <SimpleTable
-                columns={recipeTableColumnLabels}
-                stickyColumnIndex={0}
-                sort={tableSort}
-                rowKeys={pagedResults.map((recipe) => recipe.id)}
-                rows={pagedResults.map((recipe) => [
-                  <Link key={recipe.id} href={`/recipes/${recipe.id}`} className={rowLinkClass}>
-                    {recipe.name}
-                  </Link>,
-                  recipe.id,
-                  recipe.tradeskill,
-                  recipe.trivial
-                ])}
-              />
-              <PaginationControls
-                currentPage={visiblePage}
-                totalPages={totalPages}
-                totalItems={results.length}
-                pageSize={recipeResultsPerPage}
-                onPageChange={setPage}
-              />
-            </div>
-          ) : showResults ? (
-            isFetching ? (
-              <TableSkeleton columnCount={4} />
-            ) : buildSearchParams(filters).toString() !== displayKey ? (
-              <SearchPrompt message="Press Search to apply these filters." />
+      {/* A failed search has no count to report; the notice above says what happened. */}
+      {error && results.length === 0 ? null : (
+        <SectionCard title={resultTitle} announceTitle>
+          <div className="relative">
+            {showResults && results.length > 0 ? (
+              <div className={isFetching ? "transition duration-200 opacity-40 blur-[2px]" : undefined}>
+                <ResultLimitNotice count={results.length} limit={resultLimits.recipes} noun="recipes" />
+                <SimpleTable
+                  columns={recipeTableColumnLabels}
+                  stickyColumnIndex={0}
+                  sort={tableSort}
+                  rowKeys={pagedResults.map((recipe) => recipe.id)}
+                  rows={pagedResults.map((recipe) => [
+                    <Link key={recipe.id} href={`/recipes/${recipe.id}`} className={rowLinkClass}>
+                      {recipe.name}
+                    </Link>,
+                    recipe.id,
+                    recipe.tradeskill,
+                    recipe.trivial
+                  ])}
+                />
+                <PaginationControls
+                  currentPage={visiblePage}
+                  totalPages={totalPages}
+                  totalItems={results.length}
+                  pageSize={recipeResultsPerPage}
+                  onPageChange={setPage}
+                />
+              </div>
+            ) : showResults ? (
+              isFetching ? (
+                <TableSkeleton columnCount={4} />
+              ) : buildSearchParams(filters).toString() !== displayKey ? (
+                <SearchPrompt message="Press Search to apply these filters." />
+              ) : (
+                <SearchPrompt
+                  message="No recipes matched this search."
+                  hint="Try a shorter name, or widen the trivial range."
+                  action={{ label: "Clear filters", onClick: clearFilters }}
+                />
+              )
             ) : (
               <SearchPrompt
-                message="No recipes matched this search."
-                hint="Try a shorter name, or widen the trivial range."
-                action={{ label: "Clear filters", onClick: clearFilters }}
+                message="Enter a recipe name, or pick a tradeskill to browse."
+                hint="Partial names work. Add a trivial range to find combines that still raise your skill."
               />
-            )
-          ) : (
-            <SearchPrompt message="Enter a recipe name to load results." />
-          )}
+            )}
 
-          {isFetching && results.length > 0 ? (
-            <ClassLoadingIndicator overlay message="Loading recipes" detail="Sifting ingredients, trivials, and results." />
-          ) : null}
-        </div>
-        {resolvedTiming ? <p className="pt-1 text-right text-[11px] uppercase tracking-[0.16em] text-[#9f8e79]">{resolvedTiming}</p> : null}
-      </SectionCard>
+            {isFetching && results.length > 0 ? (
+              <ClassLoadingIndicator overlay message="Loading recipes" detail="Sifting ingredients, trivials, and results." />
+            ) : null}
+          </div>
+          {resolvedTiming ? <p className="pt-1 text-right text-[11px] uppercase tracking-[0.16em] text-[#9f8e79]">{resolvedTiming}</p> : null}
+        </SectionCard>
+      )}
     </>
   );
 }

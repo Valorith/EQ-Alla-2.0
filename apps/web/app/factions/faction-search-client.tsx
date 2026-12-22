@@ -8,6 +8,7 @@ import { Button, Input, rowLinkClass } from "@eq-alla/ui";
 import { ClassLoadingIndicator } from "../../components/class-loading-indicator";
 import { PaginationControls, SearchPrompt, SectionCard, SelectField, SimpleTable, TableSkeleton } from "../../components/catalog-shell";
 import { SearchErrorNotice } from "../../components/search-error-notice";
+import { describeResultCount, describeSearchStatus, SearchStatus } from "../../components/search-results";
 import { waitForLoadingIndicator } from "../../components/loading-state";
 import { useTableSort, type TableSortColumn } from "../../components/table-sorting";
 import { useUrlPageState } from "../../components/url-list-state";
@@ -289,7 +290,8 @@ export function FactionSearchClient({ initialQuery, initialZone, initialRelation
 
     if (nextKey !== currentUrlKeyRef.current) {
       currentUrlKeyRef.current = nextKey;
-      router.replace(nextHref, { scroll: false });
+      setIsFetching(true);
+      router.push(nextHref, { scroll: false });
       return;
     }
 
@@ -311,7 +313,7 @@ export function FactionSearchClient({ initialQuery, initialZone, initialRelation
     setResolutionMeta(null);
     resetPage();
     currentUrlKeyRef.current = "";
-    router.replace(pathname, { scroll: false });
+    router.push(pathname, { scroll: false });
   };
 
   const viewAllFactions = () => {
@@ -326,7 +328,8 @@ export function FactionSearchClient({ initialQuery, initialZone, initialRelation
 
     if (nextKey !== currentUrlKeyRef.current) {
       currentUrlKeyRef.current = nextKey;
-      router.replace(nextHref, { scroll: false });
+      setIsFetching(true);
+      router.push(nextHref, { scroll: false });
       return;
     }
 
@@ -391,7 +394,7 @@ export function FactionSearchClient({ initialQuery, initialZone, initialRelation
       } catch (searchError) {
         if (controller.signal.aborted) return;
         console.error(searchError);
-        setError("Could not refresh faction results. Showing the last successful search.");
+        setError("Could not load faction results. Check your connection and try again.");
       } finally {
         if (abortRef.current === controller) {
           abortRef.current = null;
@@ -411,8 +414,13 @@ export function FactionSearchClient({ initialQuery, initialZone, initialRelation
   const visiblePage = Math.min(page, totalPages);
   const pagedResults = sortedResults.slice((visiblePage - 1) * factionResultsPerPage, visiblePage * factionResultsPerPage);
   const showResults = activeQuery.length > 0 || isFetching || displayKey.length > 0;
-  const resultTitle = showResults ? (isFetching && results.length === 0 ? "Loading factions" : `${results.length} factions`) : "Results";
-  const statusLabel = isFetching ? "Refreshing results..." : activeQuery === displayKey && displayKey ? "Filters applied" : "Press Search or View all to apply filters";
+  const resultTitle = showResults ? (isFetching && results.length === 0 ? "Loading factions" : describeResultCount(results.length, "faction", "factions")) : "Results";
+  const statusLabel = describeSearchStatus({
+    hasError: Boolean(error),
+    isFetching,
+    isApplied: Boolean(displayKey) && activeQuery === displayKey,
+    hasFilters: hasQuery(filters)
+  });
   const resolvedTiming =
     resolutionMeta && resolutionMeta.key === displayKey && !isFetching
       ? `Loaded in ${formatDuration(resolutionMeta.durationMs)}${resolutionMeta.source === "cache" ? " from cache" : ""}`
@@ -424,7 +432,7 @@ export function FactionSearchClient({ initialQuery, initialZone, initialRelation
 
   return (
     <>
-      <SectionCard title="Filter" right={<p className="text-xs font-medium text-[#ccb594]">{statusLabel}</p>}>
+      <SectionCard title="Filters" right={<SearchStatus>{statusLabel}</SearchStatus>}>
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
           <TextFilterField
             label="Faction Name or ID"
@@ -449,8 +457,7 @@ export function FactionSearchClient({ initialQuery, initialZone, initialRelation
             onChange={(value) => setFilter("relationship", value)}
             options={factionRelationshipOptions}
           />
-          <div className="grid gap-2 text-sm">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/70">Actions</span>
+          <div className="flex flex-col justify-end text-sm">
             <div className="flex flex-wrap items-center gap-3">
               <Button type="button" onClick={submitSearch} disabled={!hasQuery(filters)}>
                 Search
@@ -462,19 +469,6 @@ export function FactionSearchClient({ initialQuery, initialZone, initialRelation
                 Clear
               </Button>
             </div>
-            <p className="text-xs leading-5 text-[#9f8e79]">
-              Use a specific filter to narrow the index, or jump straight into the full faction catalog.
-            </p>
-          </div>
-          <div className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3 lg:col-span-2">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#ccb594]">Current mode</p>
-            <p className="mt-2 text-sm leading-6 text-[#e8dfcf]">
-              {filters.viewAll
-                ? "Browsing the full faction index."
-                : hasQuery(filters)
-                  ? "Showing filtered results based on the controls above."
-                  : "Waiting for a search, zone filter, relationship filter, or a View all request."}
-            </p>
           </div>
         </div>
       </SectionCard>
@@ -487,54 +481,61 @@ export function FactionSearchClient({ initialQuery, initialZone, initialRelation
         />
       ) : null}
 
-      <SectionCard title={resultTitle} announceTitle>
-        <div className="relative">
-          {showResults && results.length > 0 ? (
-            <div className={isFetching ? "transition duration-200 opacity-40 blur-[2px]" : undefined}>
-              <SimpleTable
-                columns={factionTableColumnLabels}
-                stickyColumnIndex={0}
-                sort={tableSort}
-                rowKeys={pagedResults.map((faction) => faction.id)}
-                rows={pagedResults.map((faction) => [
-                  <Link key={faction.id} href={`/factions/${faction.id}`} className={rowLinkClass}>
-                    {faction.name}
-                  </Link>,
-                  faction.alignedZone,
-                  describeRelationships(faction),
-                  faction.id
-                ])}
-              />
-              <PaginationControls
-                currentPage={visiblePage}
-                totalPages={totalPages}
-                totalItems={results.length}
-                pageSize={factionResultsPerPage}
-                onPageChange={setPage}
-              />
-            </div>
-          ) : showResults ? (
-            isFetching ? (
-              <TableSkeleton columnCount={4} />
-            ) : activeQuery !== displayKey ? (
-              <SearchPrompt message="Press Search or View all to apply these filters." />
+      {/* A failed search has no count to report; the notice above says what happened. */}
+      {error && results.length === 0 ? null : (
+        <SectionCard title={resultTitle} announceTitle>
+          <div className="relative">
+            {showResults && results.length > 0 ? (
+              <div className={isFetching ? "transition duration-200 opacity-40 blur-[2px]" : undefined}>
+                <SimpleTable
+                  columns={factionTableColumnLabels}
+                  stickyColumnIndex={0}
+                  sort={tableSort}
+                  rowKeys={pagedResults.map((faction) => faction.id)}
+                  rows={pagedResults.map((faction) => [
+                    <Link key={faction.id} href={`/factions/${faction.id}`} className={rowLinkClass}>
+                      {faction.name}
+                    </Link>,
+                    faction.alignedZone,
+                    describeRelationships(faction),
+                    faction.id
+                  ])}
+                />
+                <PaginationControls
+                  currentPage={visiblePage}
+                  totalPages={totalPages}
+                  totalItems={results.length}
+                  pageSize={factionResultsPerPage}
+                  onPageChange={setPage}
+                />
+              </div>
+            ) : showResults ? (
+              isFetching ? (
+                <TableSkeleton columnCount={4} />
+              ) : activeQuery !== displayKey ? (
+                <SearchPrompt message="Press Search or View all to apply these filters." />
+              ) : (
+                <SearchPrompt
+                  message="No factions matched this search."
+                  hint="Try a shorter name, or clear the zone and relationship filters."
+                  action={{ label: "Clear filters", onClick: clearFilters }}
+                />
+              )
             ) : (
               <SearchPrompt
-                message="No factions matched this search."
-                hint="Try a shorter name, or clear the zone and relationship filters."
-                action={{ label: "Clear filters", onClick: clearFilters }}
+                message="Search by faction name, zone, or relationship."
+                hint="Not sure what it is called? Browse the whole index instead."
+                action={{ label: "View all factions", onClick: viewAllFactions }}
               />
-            )
-          ) : (
-            <SearchPrompt message="Enter a faction name or zone, choose an NPC relationship filter, or use View all factions." />
-          )}
+            )}
 
-          {isFetching && results.length > 0 ? (
-            <ClassLoadingIndicator overlay message="Loading factions" detail="Resolving alliances and rivalries." />
-          ) : null}
-        </div>
-        {resolvedTiming ? <p className="pt-1 text-right text-[11px] uppercase tracking-[0.16em] text-[#9f8e79]">{resolvedTiming}</p> : null}
-      </SectionCard>
+            {isFetching && results.length > 0 ? (
+              <ClassLoadingIndicator overlay message="Loading factions" detail="Resolving alliances and rivalries." />
+            ) : null}
+          </div>
+          {resolvedTiming ? <p className="pt-1 text-right text-[11px] uppercase tracking-[0.16em] text-[#9f8e79]">{resolvedTiming}</p> : null}
+        </SectionCard>
+      )}
     </>
   );
 }

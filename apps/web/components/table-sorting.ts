@@ -28,6 +28,8 @@ type UseTableSortOptions<Row> = {
    * label rather than its index so the link survives column reordering.
    */
   urlParam?: string;
+  /** Sort value read from the URL by the caller, for tables rendered on the server. */
+  initialSort?: string | null;
 };
 
 const sortParamName = "sort";
@@ -39,9 +41,7 @@ export function toSortSlug(label: string) {
     .replace(/^-+|-+$/g, "");
 }
 
-function readSortStateFromUrl<Row>(paramName: string, columns: readonly TableSortColumn<Row>[]) {
-  const raw = readSearchParam(paramName);
-
+function parseSortState<Row>(raw: string | null, columns: readonly TableSortColumn<Row>[]) {
   if (!raw) {
     return null;
   }
@@ -101,10 +101,10 @@ function stableSortRows<Row>(
 export function useTableSort<Row>(
   rows: Row[],
   columns: readonly TableSortColumn<Row>[],
-  { groupBy, onSortChange, urlParam }: UseTableSortOptions<Row> = {}
+  { groupBy, onSortChange, urlParam, initialSort }: UseTableSortOptions<Row> = {}
 ) {
   const [sortState, setSortState] = useState<{ columnIndex: number | null; direction: TableSortDirection }>(
-    () => (urlParam ? readSortStateFromUrl(urlParam, columns) : null) ?? { columnIndex: null, direction: "ascending" }
+    () => (urlParam ? parseSortState(initialSort === undefined ? readSearchParam(urlParam) : initialSort, columns) : null) ?? { columnIndex: null, direction: "ascending" }
   );
   const previousColumnsRef = useRef(columns);
 

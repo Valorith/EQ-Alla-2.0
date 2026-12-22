@@ -1,12 +1,5 @@
-import { NextResponse } from "next/server";
 import { listNpcs } from "@eq-alla/data";
-
-function optionalNumber(searchParams: URLSearchParams, key: string) {
-  const value = searchParams.get(key);
-  if (!value) return undefined;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : undefined;
-}
+import { optionalNumber, respondWithCatalog } from "../respond";
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -23,14 +16,6 @@ export async function GET(request: Request) {
   const named = namedParam === "true" ? true : namedParam === "false" ? false : undefined;
   const merchantParam = searchParams.get("merchant");
   const merchant = merchantParam === "true" ? true : merchantParam === "false" ? false : undefined;
-  const data = await listNpcs({ q, zone, race, className, bodyType, minLevel, maxLevel, minHp, maxHp, named, merchant });
 
-  return NextResponse.json(
-    { data },
-    {
-      headers: {
-        "Cache-Control": "public, max-age=30, stale-while-revalidate=120"
-      }
-    }
-  );
+  return respondWithCatalog("NPC search", () => listNpcs({ q, zone, race, className, bodyType, minLevel, maxLevel, minHp, maxHp, named, merchant }));
 }

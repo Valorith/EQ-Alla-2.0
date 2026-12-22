@@ -11,6 +11,8 @@ export type SearchEntityType =
 
 export type SearchHit = {
   id: string;
+  /** Numeric record ID, for types whose `id` is something else. */
+  recordId?: string;
   type: SearchEntityType;
   title: string;
   href: string;
@@ -405,8 +407,8 @@ export type FactionSummary = {
 
 export type FactionDetail = FactionSummary & {
   overview: string;
-  raisedBy: Array<{ id: number; name: string; href: string }>;
-  loweredBy: Array<{ id: number; name: string; href: string }>;
+  raisedBy: Array<{ id: number; name: string; level: number; href: string }>;
+  loweredBy: Array<{ id: number; name: string; level: number; href: string }>;
 };
 
 export type RecipeSummary = {

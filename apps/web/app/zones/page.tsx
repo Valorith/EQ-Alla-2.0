@@ -1,4 +1,4 @@
-import { listZoneEras, resolveZoneEraLabel } from "@eq-alla/data";
+import { listZoneEras, listZones, resolveZoneEraLabel } from "@eq-alla/data";
 import { PageHero } from "../../components/catalog-shell";
 import { ZoneSearchClient } from "./zone-search-client";
 import { buildPageMetadata } from "../../components/page-metadata";
@@ -9,10 +9,6 @@ const zoneSearchEraOptions = [
   "Scars of Velious"
 ] as const;
 
-type ZonesPageProps = {
-  searchParams: Promise<Record<string, string | string[] | undefined>>;
-};
-
 export const metadata = buildPageMetadata({
   title: "Zones",
   description:
@@ -20,18 +16,28 @@ export const metadata = buildPageMetadata({
   path: "/zones"
 });
 
-export default async function ZonesPage({ searchParams }: ZonesPageProps) {
-  const params = await searchParams;
-  const q = typeof params.q === "string" ? params.q : "";
-  const resolvedEra = typeof params.era === "string" ? resolveZoneEraLabel(params.era) : "";
-  const availableEraOptions = new Set(await listZoneEras());
-  const eraOptions = zoneSearchEraOptions.filter((era) => availableEraOptions.has(era));
-  const era = eraOptions.includes(resolvedEra as (typeof zoneSearchEraOptions)[number]) ? resolvedEra : "";
+export default async function ZonesPage() {
+  const zones = await listZones();
+  const availableEras = new Set(await listZoneEras());
 
   return (
     <>
-      <PageHero eyebrow="Zones" title="Populated Zones" description="Browse zones by era, level, or direct detail pages with resource tabs." />
-      <ZoneSearchClient initialQuery={q} initialEra={era} eraOptions={eraOptions} />
+      <PageHero
+        eyebrow="Zones"
+        title="Zones"
+        description="Every zone on the server, with its era and the levels it suits. Open one for its creatures, drops, and crafting stations."
+      />
+      <ZoneSearchClient
+        eraOptions={zoneSearchEraOptions.filter((era) => availableEras.has(era))}
+        zones={zones.map(({ id, shortName, longName, spawns, era, levelRange }) => ({
+          id,
+          shortName,
+          longName,
+          spawns,
+          era: resolveZoneEraLabel(era),
+          levelRange
+        }))}
+      />
     </>
   );
 }

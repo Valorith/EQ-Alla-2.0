@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 import type { SearchHit } from "@eq-alla/data";
-import { Button, Input, rowLinkClass } from "@eq-alla/ui";
+import { resultLimits } from "@eq-alla/data/result-limits";
+import { entityLinkClass, rowLinkClass } from "@eq-alla/ui";
+import { Flag, FlaskConical, Map as MapIcon, Package, ScrollText, Skull, Sparkles, type LucideIcon } from "lucide-react";
 import { ClassLoadingIndicator } from "../../components/class-loading-indicator";
 import { PaginationControls, SearchPrompt, SectionCard, TableSkeleton } from "../../components/catalog-shell";
 import { SearchErrorNotice } from "../../components/search-error-notice";
@@ -40,33 +41,51 @@ const globalSearchOrder: SearchHit["type"][] = ["zone", "npc", "item", "spell", 
 const globalSearchLabels: Record<SearchHit["type"], string> = {
   item: "Items",
   spell: "Spells",
-  npc: "Mobs",
+  npc: "NPCs",
   zone: "Zones",
   faction: "Factions",
-  recipe: "Trade Skills",
+  recipe: "Recipes",
   pet: "Pets",
   task: "Tasks",
   spawngroup: "Spawn Groups"
 };
 
+const globalSearchListings: Partial<Record<SearchHit["type"], string>> = {
+  item: "/items",
+  spell: "/spells",
+  npc: "/npcs",
+  zone: "/zones",
+  faction: "/factions",
+  recipe: "/recipes"
+};
+const globalSearchIcons: Partial<Record<SearchHit["type"], LucideIcon>> = {
+  item: Package,
+  spell: Sparkles,
+  npc: Skull,
+  zone: MapIcon,
+  faction: Flag,
+  recipe: FlaskConical
+};
+
 function renderSearchHitIcon(hit: SearchHit) {
   if (hit.type === "item" && hit.icon) {
-    return <ItemIcon icon={hit.icon} name={hit.title} size="xs" tooltipItemId={Number(hit.id)} />;
+    return <ItemIcon icon={hit.icon} name={hit.title} size="sm" tooltipItemId={Number(hit.id)} />;
   }
 
   if (hit.type === "spell" && hit.icon) {
     return <SpellIcon icon={hit.icon} name={hit.title} />;
   }
 
-  return <span aria-hidden="true" className="block size-8" />;
-}
+  const TypeIcon = globalSearchIcons[hit.type] ?? ScrollText;
 
-function buildSearchKey(query: string) {
-  return query.trim();
-}
-
-function hasQuery(query: string) {
-  return buildSearchKey(query).length > 0;
+  return (
+    <span
+      aria-hidden="true"
+      className="flex size-9 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-[#c5a869]"
+    >
+      <TypeIcon className="size-4" strokeWidth={1.8} />
+    </span>
+  );
 }
 
 function formatDuration(durationMs: number) {
@@ -175,184 +194,121 @@ function setClientCachedHits(key: string, hits: SearchHit[]) {
   persistSearchCache();
 }
 
+/** Opens on the category whose names fit the query best, not simply the first with hits. */
+function findBestMatchingType(groups: Array<{ type: SearchHit["type"]; hits: SearchHit[] }>, query: string) {
+  const needle = query.toLowerCase();
+  let best: { type: SearchHit["type"]; score: number } | null = null;
+
+  for (const group of groups) {
+    const score = Math.max(
+      ...group.hits.map((hit) => {
+        if (hit.id === needle) return 5;
+        // Zone pages use short names, so their numbers yield to IDs seen in other URLs.
+        if (hit.recordId === needle) return 4;
+        const title = hit.title.toLowerCase().replace(/^(?:an?|the) /, "");
+        if (title === needle || hit.title.toLowerCase() === needle) return 3;
+        if (title.startsWith(needle)) return 2;
+        return title.includes(needle) ? 1 : 0;
+      })
+    );
+
+    if (!best || score > best.score) {
+      best = { type: group.type, score };
+    }
+  }
+
+  return best?.type ?? null;
+}
+
 export function SearchClient({ initialQuery }: SearchClientProps) {
-  const pathname = usePathname();
-  const router = useRouter();
-  const [query, setQuery] = useState(initialQuery);
+  const query = initialQuery.trim();
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [isFetching, setIsFetching] = useState(false);
   const [displayKey, setDisplayKey] = useState("");
   const [resolutionMeta, setResolutionMeta] = useState<SearchResolutionMeta | null>(null);
-  const [submitCount, setSubmitCount] = useState(0);
+  const [retryCount, setRetryCount] = useState(0);
   const [activeType, setActiveType] = useState<SearchHit["type"] | null>(null);
-  const { page, setPage, resetPage, clampPage } = useUrlPageState(displayKey);
-  const abortRef = useRef<AbortController | null>(null);
-  const currentUrlKeyRef = useRef(buildSearchKey(initialQuery));
-  const lastHandledSubmitRef = useRef(0);
+  const { page, setPage, clampPage } = useUrlPageState(displayKey);
 
   useEffect(() => {
-    return () => abortRef.current?.abort();
-  }, []);
-
-  useEffect(() => {
-    const nextKey = buildSearchKey(initialQuery);
-
-    setQuery(initialQuery);
-    currentUrlKeyRef.current = nextKey;
-
-    if (!nextKey) {
-      setHits([]);
-      setError(null);
-      setDisplayKey("");
-      setResolutionMeta(null);
-      setIsFetching(false);
-      setActiveType(null);
-      resetPage();
-      return;
-    }
-
-    setSubmitCount((current) => current + 1);
-  }, [initialQuery]);
-
-  const submitSearch = () => {
-    if (!hasQuery(query)) {
-      return;
-    }
-
-    const nextKey = buildSearchKey(query);
-    const nextHref = nextKey ? `${pathname}?q=${encodeURIComponent(nextKey)}` : pathname;
-
-    if (nextKey !== currentUrlKeyRef.current) {
-      currentUrlKeyRef.current = nextKey;
-      router.replace(nextHref, { scroll: false });
-      return;
-    }
-
-    setSubmitCount((current) => current + 1);
-  };
-
-  useEffect(() => {
-    if (submitCount === 0 || submitCount === lastHandledSubmitRef.current) {
-      return;
-    }
-
-    lastHandledSubmitRef.current = submitCount;
-    const nextKey = buildSearchKey(query);
-    const nextHref = nextKey ? `${pathname}?q=${encodeURIComponent(nextKey)}` : pathname;
-
-    if (nextKey !== currentUrlKeyRef.current) {
-      currentUrlKeyRef.current = nextKey;
-    }
-
-    abortRef.current?.abort();
-
-    if (!nextKey) {
-      setHits([]);
-      setError(null);
-      setDisplayKey("");
-      setIsFetching(false);
-      setResolutionMeta(null);
-      return;
-    }
-
-    const startedAt = performance.now();
-    setIsFetching(true);
-    setError(null);
-
-    const cachedHits = getClientCachedHits(nextKey);
-    if (cachedHits) {
-      void (async () => {
-        await waitForLoadingIndicator(startedAt);
-        setHits(cachedHits);
-        setDisplayKey(nextKey);
-        setError(null);
-        setIsFetching(false);
-        setResolutionMeta({
-          key: nextKey,
-          durationMs: performance.now() - startedAt,
-          source: "cache"
-        });
-      })();
+    if (!query) {
       return;
     }
 
     const controller = new AbortController();
-    abortRef.current = controller;
+    const startedAt = performance.now();
+    const showHits = (nextHits: SearchHit[], source: SearchResolutionMeta["source"]) => {
+      setHits(nextHits);
+      setDisplayKey(query);
+      setActiveType(null);
+      setIsFetching(false);
+      setResolutionMeta({ key: query, durationMs: performance.now() - startedAt, source });
+    };
+
+    setIsFetching(true);
+    setError(null);
 
     void (async () => {
       try {
-        const response = await fetch(`/api/search?q=${encodeURIComponent(nextKey)}`, {
-          signal: controller.signal
-        });
+        const cachedHits = getClientCachedHits(query);
+        if (cachedHits) {
+          await waitForLoadingIndicator(startedAt);
+          if (!controller.signal.aborted) showHits(cachedHits, "cache");
+          return;
+        }
 
+        const response = await fetch(`/api/search?${new URLSearchParams({ q: query })}`, { signal: controller.signal });
         if (!response.ok) {
           throw new Error(`Search failed with ${response.status}`);
         }
 
         const payload = (await response.json()) as { data?: SearchHit[] };
-
-        if (controller.signal.aborted) {
-          return;
-        }
-
-        setHits(payload.data ?? []);
-        setDisplayKey(nextKey);
-        setClientCachedHits(nextKey, payload.data ?? []);
-        setResolutionMeta({
-          key: nextKey,
-          durationMs: performance.now() - startedAt,
-          source: "network"
-        });
+        const nextHits = payload.data ?? [];
+        setClientCachedHits(query, nextHits);
+        await waitForLoadingIndicator(startedAt);
+        if (!controller.signal.aborted) showHits(nextHits, "network");
       } catch (searchError) {
         if (controller.signal.aborted) {
           return;
         }
 
         console.error(searchError);
-        setError("Could not refresh global search results. Showing the last successful search.");
-      } finally {
-        if (abortRef.current === controller) {
-          abortRef.current = null;
-          await waitForLoadingIndicator(startedAt);
-          setIsFetching(false);
-        }
+        setHits([]);
+        setDisplayKey("");
+        setIsFetching(false);
+        setError("Could not load search results. Check your connection and try again.");
       }
     })();
-  }, [pathname, query, submitCount]);
 
-  const activeQuery = buildSearchKey(query);
+    return () => controller.abort();
+  }, [query, retryCount]);
+
   const groupedHits = globalSearchOrder
     .map((type) => ({ type, hits: hits.filter((hit) => hit.type === type) }))
     .filter((entry) => entry.hits.length > 0);
-  const visibleType = groupedHits.some((entry) => entry.type === activeType) ? activeType : groupedHits[0]?.type ?? null;
+  const visibleType =
+    groupedHits.find((entry) => entry.type === activeType)?.type ?? findBestMatchingType(groupedHits, displayKey);
   const visibleHits = groupedHits.find((entry) => entry.type === visibleType)?.hits ?? [];
   const totalPages = Math.max(1, Math.ceil(visibleHits.length / globalSearchResultsPerPage));
   const visiblePage = Math.min(page, totalPages);
-  const pagedVisibleHits = visibleHits.slice((visiblePage - 1) * globalSearchResultsPerPage, visiblePage * globalSearchResultsPerPage);
-  const showResults = activeQuery.length > 0 || isFetching || displayKey.length > 0;
-  const resultTitle = showResults ? (isFetching && hits.length === 0 ? "Loading matches" : `${hits.length} matches`) : "Results";
-  const statusLabel = isFetching ? "Refreshing results..." : activeQuery === displayKey && displayKey ? "Filters applied" : "Press Search to apply filters";
+  const pagedVisibleHits = visibleHits.slice(
+    (visiblePage - 1) * globalSearchResultsPerPage,
+    visiblePage * globalSearchResultsPerPage
+  );
+  const isCapped = (count: number) => count >= resultLimits.catalogPerType;
+  const anyCapped = groupedHits.some((entry) => isCapped(entry.hits.length));
+  const listingHref = visibleType ? globalSearchListings[visibleType] : undefined;
+  const isStale = isFetching && hits.length > 0;
+  const resultTitle = error
+    ? "Results"
+    : displayKey !== query
+      ? "Searching..."
+      : `${hits.length}${anyCapped ? "+" : ""} ${hits.length === 1 ? "result" : "results"} for “${query}”`;
   const resolvedTiming =
     resolutionMeta && resolutionMeta.key === displayKey && !isFetching
       ? `Loaded in ${formatDuration(resolutionMeta.durationMs)}${resolutionMeta.source === "cache" ? " from cache" : ""}`
       : null;
-
-  useEffect(() => {
-    if (groupedHits.length === 0) {
-      setActiveType(null);
-      return;
-    }
-    if (!visibleType) {
-      setActiveType(groupedHits[0].type);
-    }
-  }, [groupedHits, visibleType]);
-
-  // useUrlPageState already resets when the result set changes; this covers the
-  // type tabs, which page independently of the query.
-  useEffect(() => {
-    resetPage();
-  }, [resetPage, visibleType]);
 
   useEffect(() => {
     clampPage(totalPages);
@@ -360,61 +316,41 @@ export function SearchClient({ initialQuery }: SearchClientProps) {
 
   return (
     <>
-      <SectionCard title="Query" right={<p className="text-xs font-medium text-[#ccb594]">{statusLabel}</p>}>
-        <div className="flex flex-col gap-3 sm:flex-row">
-          <Input
-            name="q"
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                submitSearch();
-              }
-            }}
-            placeholder="Search for zones, NPCs, items..."
-          />
-          <Button type="button" onClick={submitSearch}>
-            Search
-          </Button>
-        </div>
-      </SectionCard>
-
       {error ? (
-        <SearchErrorNotice
-          message={error}
-          onRetry={() => setSubmitCount((current) => current + 1)}
-          isRetrying={isFetching}
-        />
+        <SearchErrorNotice message={error} onRetry={() => setRetryCount((current) => current + 1)} isRetrying={isFetching} />
       ) : null}
 
       <SectionCard title={resultTitle} announceTitle>
         <div className="relative">
-          {showResults && hits.length > 0 ? (
-            <div className={`space-y-4 ${isFetching ? "transition duration-200 opacity-40 blur-[2px]" : ""}`.trim()}>
-              <div className="flex flex-wrap gap-2">
+          {hits.length > 0 ? (
+            <div className={`space-y-4 ${isStale ? "transition duration-200 opacity-40 blur-[2px]" : ""}`.trim()}>
+              <div role="group" aria-label="Result type" className="flex flex-wrap gap-2">
                 {groupedHits.map((entry) => (
                   <button
                     key={entry.type}
                     type="button"
-                    onClick={() => setActiveType(entry.type)}
+                    aria-pressed={visibleType === entry.type}
+                    onClick={() => {
+                      setActiveType(entry.type);
+                      setPage(1);
+                    }}
                     className={`rounded-full border px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.18em] transition ${
                       visibleType === entry.type
                         ? "border-[#d7a45f] bg-[#d7a45f]/14 text-[#f5dfb8]"
                         : "border-white/12 bg-white/5 text-white/68 hover:border-white/25 hover:text-white"
                     }`}
                   >
-                    {globalSearchLabels[entry.type]} ({entry.hits.length})
+                    {globalSearchLabels[entry.type]} ({entry.hits.length}
+                    {isCapped(entry.hits.length) ? "+" : ""})
                   </button>
                 ))}
               </div>
 
               <div className="rounded-2xl border border-[#7b603b]/20 bg-[linear-gradient(180deg,rgba(35,30,27,0.86),rgba(18,20,24,0.84))] px-4 py-4 shadow-[0_18px_44px_rgba(0,0,0,0.24)] backdrop-blur-md">
-                <ul className="space-y-2">
+                <ul className="space-y-2.5">
                   {pagedVisibleHits.map((hit) => (
-                    <li key={hit.href} className="grid grid-cols-[2rem_minmax(0,1fr)] items-start gap-x-3 text-left text-sm text-[#e8dfcf]">
-                      <div className="pt-0.5">{renderSearchHitIcon(hit)}</div>
+                    <li key={hit.href} className="grid grid-cols-[2.25rem_minmax(0,1fr)] items-center gap-x-3 text-left text-sm text-[#e8dfcf]">
+                      {renderSearchHitIcon(hit)}
                       <div className="min-w-0">
                         <Link href={hit.href} className={`block truncate ${rowLinkClass}`}>
                           {hit.title}
@@ -436,21 +372,28 @@ export function SearchClient({ initialQuery }: SearchClientProps) {
                 pageSize={globalSearchResultsPerPage}
                 onPageChange={setPage}
               />
+              {listingHref && visibleType && isCapped(visibleHits.length) ? (
+                <Link
+                  href={`${listingHref}?${new URLSearchParams({ q: displayKey })}`}
+                  className={`inline-block text-sm ${entityLinkClass}`}
+                >
+                  See more matches in {globalSearchLabels[visibleType]}
+                </Link>
+              ) : null}
             </div>
-          ) : showResults ? (
-            isFetching ? (
-              <TableSkeleton columnCount={3} />
-            ) : activeQuery !== displayKey ? (
-              <SearchPrompt message="Press Search to apply this query." />
-            ) : (
-              <SearchPrompt message="No archive entries matched this search." />
-            )
+          ) : error ? (
+            <SearchPrompt message="Nothing to show yet." />
+          ) : displayKey !== query ? (
+            <TableSkeleton columnCount={3} />
           ) : (
-            <SearchPrompt message="Enter a search term to search across items, spells, NPCs, zones, and more." />
+            <SearchPrompt
+              message={`Nothing matched “${query}”.`}
+              hint="Check the spelling, or try just part of the name. Record IDs work too."
+            />
           )}
 
-          {isFetching && hits.length > 0 ? (
-            <ClassLoadingIndicator overlay message="Loading global search" detail="Sweeping items, spells, NPCs, and zones." />
+          {isStale ? (
+            <ClassLoadingIndicator overlay message="Searching" detail="Sweeping items, spells, NPCs, and zones." />
           ) : null}
         </div>
 

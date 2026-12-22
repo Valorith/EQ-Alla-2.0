@@ -191,7 +191,7 @@ const ZonesLevelTable = memo(function ZonesLevelTable({
         <div className="space-y-1">
           <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-[#d7b472]">Matrix navigation</p>
           <p className="text-sm leading-6 text-[#c7b79b]">
-            Sweep through earlier and later hunting bands without reaching for the scrollbar.
+            Step through lower and higher level bands.
           </p>
         </div>
         <div className="flex items-center gap-2">

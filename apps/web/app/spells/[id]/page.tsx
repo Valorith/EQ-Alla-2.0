@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
-import { type SpellEffect } from "@eq-alla/data";
+import { type SpellEffect, parseRecordId } from "@eq-alla/data";
 import { Badge, Card, CardContent, entityLinkClass } from "@eq-alla/ui";
 import { Breadcrumbs } from "../../../components/breadcrumbs";
 import { loadSpellDetail } from "../../../components/detail-loaders";
@@ -126,7 +126,8 @@ function renderSpellEffect(entry: SpellEffect) {
 
 export async function generateMetadata({ params }: SpellDetailPageProps) {
   const { id } = await params;
-  const spell = await loadSpellDetail(Number(id));
+  const recordId = parseRecordId(id);
+  const spell = recordId ? await loadSpellDetail(recordId) : null;
 
   if (!spell) {
     return buildNotFoundMetadata("Spell");
@@ -148,7 +149,8 @@ export async function generateMetadata({ params }: SpellDetailPageProps) {
 
 export default async function SpellDetailPage({ params }: SpellDetailPageProps) {
   const { id } = await params;
-  const spell = await loadSpellDetail(Number(id));
+  const recordId = parseRecordId(id);
+  const spell = recordId ? await loadSpellDetail(recordId) : null;
 
   if (!spell) notFound();
 
@@ -169,9 +171,9 @@ export default async function SpellDetailPage({ params }: SpellDetailPageProps) 
             <div className="min-w-0 flex-1 space-y-3">
               <p className="text-[11px] font-semibold uppercase tracking-[0.28em] text-[#dcb46e]">Spell Detail</p>
               <div className="space-y-2">
-                <h2 className="font-[var(--font-display)] text-3xl font-semibold tracking-[-0.04em] text-white sm:text-4xl">
+                <h1 className="font-[var(--font-display)] text-3xl font-semibold tracking-[-0.04em] text-white sm:text-4xl">
                   {spell.name}
-                </h2>
+                </h1>
                 <p className="max-w-3xl text-sm leading-7 text-slate-300 sm:text-base">{spell.description}</p>
               </div>
               <div className="flex flex-wrap gap-2 pt-1">

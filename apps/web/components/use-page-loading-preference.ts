@@ -10,9 +10,9 @@ import {
   serializePageLoadingPreference
 } from "./page-loading-preference";
 
-function readPageLoadingPreferenceFromBrowser() {
+export function readPageLoadingPreferenceFromBrowser() {
   if (typeof window === "undefined") {
-    return true;
+    return false;
   }
 
   try {

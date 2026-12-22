@@ -44,7 +44,7 @@ export function RouteLoadingOverlay() {
     }
 
     const elapsed = performance.now() - startedAtRef.current;
-    const remaining = Math.max(0, minimumLoadingIndicatorMs - elapsed);
+    const remaining = isPageLoadingEnabled ? Math.max(0, minimumLoadingIndicatorMs - elapsed) : 0;
 
     if (hideTimerRef.current !== null) {
       window.clearTimeout(hideTimerRef.current);
@@ -61,7 +61,7 @@ export function RouteLoadingOverlay() {
         hideTimerRef.current = null;
       }
     };
-  }, [isRouteLoading, pathname, searchParams]);
+  }, [isPageLoadingEnabled, isRouteLoading, pathname, searchParams]);
 
   useEffect(() => {
     const startRouteLoading = () => {
@@ -147,11 +147,12 @@ export function RouteLoadingOverlay() {
     };
 
     window.addEventListener("click", handleClick, true);
-    window.addEventListener("submit", handleSubmit, true);
+    // Bubble phase, so forms that search in place have already called preventDefault.
+    window.addEventListener("submit", handleSubmit);
 
     return () => {
       window.removeEventListener("click", handleClick, true);
-      window.removeEventListener("submit", handleSubmit, true);
+      window.removeEventListener("submit", handleSubmit);
 
       if (hideTimerRef.current !== null) {
         window.clearTimeout(hideTimerRef.current);

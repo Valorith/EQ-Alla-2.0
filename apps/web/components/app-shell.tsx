@@ -1,15 +1,16 @@
 "use client";
 
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { Input } from "@eq-alla/ui";
 import { cn } from "@eq-alla/ui";
-import { ArrowRight, Database, Menu, Search, Settings2, ShieldCheck, X } from "lucide-react";
+import { ArrowRight, Database, Menu, Search, Settings2, X } from "lucide-react";
 import { ItemHoverTooltip } from "./item-hover-tooltip";
 import { RouteLoadingOverlay } from "./route-loading-overlay";
 import { usePageLoadingPreference } from "./use-page-loading-preference";
+import { useScrollRestoration } from "./use-scroll-restoration";
 import { useSearchHotkey } from "./use-search-hotkey";
 
 const routesWithInlineSearch = new Set([
@@ -45,22 +46,31 @@ function SidebarNavContent({
   onNavigate?: () => void;
   onOpenSettings: () => void;
 }) {
+  const router = useRouter();
+  const searchInputId = useId();
+
   return (
     <>
       {showSidebarSearch ? (
         <form
           action="/"
+          role="search"
           className="space-y-3"
-          onSubmit={() => {
+          onSubmit={(event) => {
+            event.preventDefault();
+            const query = String(new FormData(event.currentTarget).get("q") ?? "").trim();
+            if (!query) return;
             onNavigate?.();
+            router.push(`/?${new URLSearchParams({ q: query })}`);
           }}
         >
-          <label className="block text-[10px] font-semibold uppercase tracking-[0.3em] text-[var(--sidebar-muted)]">
+          <label htmlFor={searchInputId} className="block text-[10px] font-semibold uppercase tracking-[0.3em] text-[var(--sidebar-muted)]">
             Search the archive
           </label>
           <div className="relative">
             <Search className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-white/45" />
             <Input
+              id={searchInputId}
               type="search"
               name="q"
               placeholder="Items, NPCs, zones..."
@@ -107,32 +117,11 @@ function SidebarNavContent({
       </nav>
 
       <div className={footerClassName}>
-        <div className="rounded-2xl border border-white/12 bg-black/18 p-4 backdrop-blur-sm">
-          <div className="flex items-start gap-3">
-            <div className="mt-0.5 flex size-9 items-center justify-center rounded-xl bg-emerald-400/12">
-              <ShieldCheck className="size-4 text-emerald-300" />
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-white">Read-only by design</p>
-              <p className="mt-1 text-xs leading-5 text-white/70">
-                Built directly on mirrored EQEmu data with live database-backed pages and search.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-white/12 bg-black/18 p-4 backdrop-blur-sm">
-          <div className="flex items-start gap-3">
-            <div className="mt-0.5 flex size-9 items-center justify-center rounded-xl bg-[#f3c54f]/14">
-              <Database className="size-4 text-[#f3c54f]" />
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-white">Legacy links preserved</p>
-              <p className="mt-1 text-xs leading-5 text-white/70">
-                Old `?a=` links, task pages, and spawngroup routes redirect into the new information architecture.
-              </p>
-            </div>
-          </div>
+        <div className="flex items-start gap-3 rounded-2xl border border-white/12 bg-black/18 p-4 backdrop-blur-sm">
+          <Database aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-[#f3c54f]" />
+          <p className="text-xs leading-5 text-white/75">
+            Every page reads live from the server&apos;s own database. Links from the old Allaclone still work.
+          </p>
         </div>
 
         <div className="flex justify-end pt-1">
@@ -235,7 +224,7 @@ function SettingsModal({
               Settings
             </h2>
             <p className="mt-2 max-w-sm text-sm leading-6 text-[#dccfb7]/82">
-              Control small browser-side behaviors without changing the rest of the site.
+              Saved in this browser only.
             </p>
           </div>
           <button
@@ -253,7 +242,7 @@ function SettingsModal({
             <div className="min-w-0">
               <p className="text-sm font-semibold text-white">Page loading animation</p>
               <p className="mt-1 text-sm leading-6 text-[#dccfb7]/76">
-                Shows the full-page gnome animation during route transitions and loading boundaries. A slim progress bar is shown when this is off.
+                Shows the page-flipping gnome while a page loads. When this is off, you get a slim progress bar instead, and results appear sooner.
               </p>
             </div>
 
@@ -294,6 +283,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const mainScrollRef = useRef<HTMLElement | null>(null);
 
   useSearchHotkey();
+  useScrollRestoration(mainScrollRef);
 
   const mainShellClassName = isHome
     ? "min-w-0 xl:col-start-2 xl:row-start-1 xl:self-start"
@@ -447,7 +437,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <Link href="/" className="min-w-0" onClick={closeMobileNav}>
                 <p className="text-[9px] font-semibold uppercase tracking-[0.28em] text-[var(--sidebar-muted)]">EQEmu compendium</p>
                 <div className="mt-1 flex items-end gap-1.5">
-                  <span className="eq-wordmark truncate text-[1.65rem] font-semibold leading-none text-[#f3c54f]">EQ Alla</span>
+                  <span className="eq-wordmark truncate text-[1.65rem] font-semibold leading-[1.2] text-[#f3c54f]">EQ Alla</span>
                   <span className="shrink-0 pb-0.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#f0d8a0]/80">2.0</span>
                 </div>
               </Link>
@@ -465,6 +455,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
             <div
               id="eq-mobile-nav-panel"
+              inert={!mobileNavOpen}
               className={cn(
                 "border-t border-white/10 transition-[max-height] duration-300 ease-out",
                 mobileNavOpen ? "max-h-[min(78dvh,640px)]" : "max-h-0 overflow-hidden border-t-transparent"

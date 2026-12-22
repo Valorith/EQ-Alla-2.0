@@ -17,25 +17,29 @@ export function PageHero({
   badges?: string[];
   actions?: ReactNode;
 }) {
+  // "—" stands in for missing data, which says nothing useful as a badge.
+  const visibleBadges = badges?.filter((badge) => badge && badge !== "—") ?? [];
+
   return (
     <Card className="overflow-hidden border-white/10 bg-transparent">
       <CardContent className="eq-hero-surface relative overflow-hidden border border-white/10">
         <div className="relative z-10 grid gap-6 xl:grid-cols-[minmax(0,1fr)_auto] xl:items-end">
-          <div className="space-y-4">
+          <div className="space-y-2.5 sm:space-y-4">
             <p className="text-[11px] font-semibold uppercase tracking-[0.28em] text-[#dcb46e]">{eyebrow}</p>
-            <div className="space-y-3">
-              <h2 className="max-w-4xl font-[var(--font-display)] text-3xl font-semibold tracking-[-0.04em] text-white sm:text-4xl xl:text-[2.45rem]">
+            <div className="space-y-2 sm:space-y-3">
+              <h1 className="max-w-4xl font-[var(--font-display)] text-3xl font-semibold tracking-[-0.04em] text-white sm:text-4xl xl:text-[2.45rem]">
                 {title}
-              </h2>
-              <p className="max-w-3xl text-sm leading-7 text-slate-300 sm:text-base">{description}</p>
+              </h1>
+              <p className="max-w-3xl text-sm leading-6 text-slate-300 sm:text-base sm:leading-7">{description}</p>
             </div>
           </div>
 
+          {actions || visibleBadges.length > 0 ? (
           <div className="flex flex-col gap-4 xl:items-end">
             {actions}
-            {badges && badges.length > 0 ? (
+            {visibleBadges.length > 0 ? (
               <div className="flex flex-wrap gap-2 xl:justify-end">
-                {badges.map((badge) => (
+                {visibleBadges.map((badge) => (
                   <Badge key={badge} className="border-white/12 bg-white/8 text-slate-100">
                     {badge}
                   </Badge>
@@ -43,6 +47,7 @@ export function PageHero({
               </div>
             ) : null}
           </div>
+          ) : null}
         </div>
       </CardContent>
     </Card>
@@ -73,13 +78,13 @@ export function SectionCard({
     <Card className={`${allowOverflow ? "overflow-visible" : "overflow-hidden"} border-white/10 bg-black/22 ${className}`.trim()}>
       <CardContent className="space-y-5">
         <div className="flex flex-col gap-2 border-b border-white/10 pb-4 sm:flex-row sm:items-center sm:justify-between">
-          <h3
+          <h2
             className="font-[var(--font-display)] text-[1.25rem] font-semibold tracking-[-0.03em] text-white"
             aria-live={announceTitle ? "polite" : undefined}
             aria-atomic={announceTitle ? true : undefined}
           >
             {title}
-          </h3>
+          </h2>
           {right}
         </div>
         {children}

@@ -10,12 +10,14 @@ import {
   getLootChestNpcIdsForSourceNpcIds,
   getLootChestSourceNpcIdsByChestNpcId,
   getLootChestSourceNpcIdsForZoneShortName,
-  getLootChestZoneShortNamesBySourceNpcId
+  getLootChestZoneShortNamesBySourceNpcId,
+  listLootChestSourceNpcIds
 } from "./loot-chest-npc-attribution";
-import { getManualNpcIdsForZone, getManualNpcZoneLinksByNpcId } from "./manual-npc-zone-overrides";
+import { getManualNpcIdsForZone, getManualNpcZoneLinksByNpcId, listManualZoneNpcIds } from "./manual-npc-zone-overrides";
 import { formatPlayableItemRaceMask, playableItemRaceFlags, raceNames } from "./race-names";
 import { getReferenceSpellEffectName, getSpellEffectName, resolveSpellEffectDirection, summarizeSpellEffects } from "./spell-effects";
 import { formatExpansion, formatZoneEra, getZoneEraLabels, listZoneEraDefinitions, matchesZoneEraFilter } from "./zone-eras";
+import { resultLimits } from "./result-limits";
 import { sql } from "kysely";
 import type {
   CatalogStats,
@@ -139,11 +141,15 @@ type ItemSearchRow = {
 const db = getDb();
 const sourceMode = db ? "live" : "database-unavailable";
 const databaseEnabled = Boolean(db);
-const itemSearchLimit = 100;
+const itemSearchLimit = resultLimits.items;
 const itemSearchCacheTtlSeconds = 60;
-const catalogSearchTypeLimit = 24;
-const npcSummaryLimit = 100;
-const npcCandidateBatchMultiplier = 4;
+const listCacheTtlSeconds = 60;
+// Records and whole-catalog rollups change only when content is edited, and are
+// the slowest queries here, so they can go a little longer than searches.
+const detailCacheTtlSeconds = 300;
+const catalogSearchTypeLimit = resultLimits.catalogPerType;
+const npcSummaryLimit = resultLimits.npcs;
+const npcCandidateBatchSize = 2_000;
 const zoneLevelBandSize = 5;
 export const zoneByLevelCap = 60;
 const zoneLevelBandMaximum = zoneByLevelCap;
@@ -328,7 +334,36 @@ const npcClassNames: Record<number, string> = {
   14: "Enchanter",
   15: "Beastlord",
   16: "Berserker",
-  41: "Merchant"
+  20: "Warrior Guildmaster",
+  21: "Cleric Guildmaster",
+  22: "Paladin Guildmaster",
+  23: "Ranger Guildmaster",
+  24: "Shadow Knight Guildmaster",
+  25: "Druid Guildmaster",
+  26: "Monk Guildmaster",
+  27: "Bard Guildmaster",
+  28: "Rogue Guildmaster",
+  29: "Shaman Guildmaster",
+  30: "Necromancer Guildmaster",
+  31: "Wizard Guildmaster",
+  32: "Magician Guildmaster",
+  33: "Enchanter Guildmaster",
+  34: "Beastlord Guildmaster",
+  35: "Berserker Guildmaster",
+  40: "Banker",
+  41: "Merchant",
+  59: "Discord Merchant",
+  60: "Adventure Recruiter",
+  61: "Adventure Merchant",
+  62: "Adventure Treasure",
+  63: "Tribute Master",
+  64: "Guild Tribute Master",
+  66: "Guild Banker",
+  67: "Radiant Crystal Merchant",
+  68: "Ebon Crystal Merchant",
+  69: "Fellowship Master",
+  70: "Alternate Currency Merchant",
+  71: "Mercenary Liaison"
 };
 
 const spellSkillSpecialNames: Record<number, string> = {
@@ -714,8 +749,26 @@ const zoneCraftingObjectTypesBySlug = Object.entries(zoneCraftingServicesByType)
   return accumulator;
 }, {});
 
+/**
+ * Escapes LIKE metacharacters so "%" and "_" are searched for literally, and
+ * lets any apostrophe match any other. The catalog mixes ' and ` in names
+ * ("D`Vinn", "Qeynos' Finest") and phones type a curly quote, so an exact
+ * comparison misses records that are plainly there.
+ */
+export function escapeLikePattern(value: string) {
+  return value.replace(/[\\%_]/g, "\\$&").replace(/['`\u2018\u2019\u00b4]/g, "_");
+}
+
 function like(query?: string) {
-  return `%${query ?? ""}%`;
+  return `%${escapeLikePattern(query ?? "")}%`;
+}
+
+function likePrefix(query: string) {
+  return `${escapeLikePattern(query)}%`;
+}
+
+function foldApostrophes(value: string) {
+  return value.replace(/[`\u2018\u2019\u00b4]/g, "'");
 }
 
 function normalizedNpcSearchText(value?: string) {
@@ -845,6 +898,14 @@ function normalizeItemFilters(filters: ItemFilters = {}): ItemFilters {
   };
 }
 
+function listCacheKey(scope: string, filters: object) {
+  const entries = Object.entries(filters)
+    .filter(([, value]) => value !== undefined && value !== null && value !== "")
+    .map(([key, value]) => [key, typeof value === "string" ? value.trim().toLowerCase() : value] as const)
+    .sort(([left], [right]) => left.localeCompare(right));
+  return `${scope}:${JSON.stringify(entries)}`;
+}
+
 function createItemSearchCacheKey(filters: ItemFilters) {
   return `items:${JSON.stringify({
     q: filters.q ?? "",
@@ -901,13 +962,13 @@ function typeClauseForFilter(type?: string) {
       return sql`itemclass = 0 and damage > 0`;
     case "container": {
       const typeId = itemTypeIdFromName("Container");
-      return typeId !== undefined ? sql`itemclass = 1 or itemtype = ${typeId}` : sql`itemclass = 1`;
+      return typeId !== undefined ? sql`(itemclass = 1 or itemtype = ${typeId})` : sql`itemclass = 1`;
     }
     case "book": {
       const bookId = itemTypeIdFromName("Book");
       const spellBookId = itemTypeIdFromName("Book with Spell Effect");
       if (bookId !== undefined && spellBookId !== undefined) {
-        return sql`itemclass = 2 or itemtype in (${bookId}, ${spellBookId})`;
+        return sql`(itemclass = 2 or itemtype in (${bookId}, ${spellBookId}))`;
       }
       return sql`itemclass = 2`;
     }
@@ -1210,9 +1271,17 @@ function formatLevelRange(minLevel: number | null | undefined, maxLevel: number 
   return "All levels";
 }
 
-function isNamedNpcName(name: string) {
-  const lower = name.trim().toLowerCase();
-  return !(lower.startsWith("a ") || lower.startsWith("an ") || lower.startsWith("the "));
+/**
+ * Accepts raw (`#a_swordfish`) or formatted names. Generic creatures are written
+ * in lower case ("giant rat", "the restless dead") or led by an article, whatever
+ * the capitalisation; proper names start with a capital ("The Avatar of War").
+ */
+export function isNamedNpcName(name: string) {
+  const formatted = formatNpcName(name);
+  if (!formatted || /^an?\s/i.test(formatted)) return false;
+
+  const firstLetter = formatted.match(/\p{L}/u)?.[0];
+  return Boolean(firstLetter && firstLetter === firstLetter.toUpperCase());
 }
 
 function formatNpcClassification(name: string) {
@@ -1324,7 +1393,7 @@ function requireDatabaseConnection() {
 
 function includesFolded(value: string, query?: string) {
   if (!query) return true;
-  return value.toLowerCase().includes(query.toLowerCase());
+  return foldApostrophes(value).toLowerCase().includes(foldApostrophes(query).toLowerCase());
 }
 
 function numberFromLevelRange(level: string) {
@@ -2724,14 +2793,66 @@ function summarizeZoneNames(zones: Array<{ longName: string }>) {
   return names.length > 0 ? names.join(", ") : "Unknown";
 }
 
-function npcLiveZoneLinks(row: { zone_name: string | null; zone_short_name: string | null }): ZoneLink[] {
-  return row.zone_name && row.zone_short_name
-    ? [{ shortName: row.zone_short_name, longName: row.zone_name, href: `/zones/${row.zone_short_name}` }]
-    : [];
+/** Zone text for a result row. NPCs that roam many zones get a count, not a paragraph. */
+function summarizeZonesForList(zones: ZoneLink[], zoneFilter?: string) {
+  const names = [...new Set(zones.map((zone) => zone.longName))];
+  if (zoneFilter) {
+    names.sort((left, right) => Number(includesFolded(right, zoneFilter)) - Number(includesFolded(left, zoneFilter)));
+  }
+
+  return names.length > 3 ? `${names.slice(0, 2).join(", ")} +${names.length - 2} more` : names.join(", ");
+}
+
+/**
+ * Which NPCs spawn in which public zones. Joining the spawn tables inside every
+ * NPC search made broad filters take the better part of a minute; the pairs are
+ * small and rarely change, so they are read once and reused.
+ */
+async function getNpcLiveZoneIndex() {
+  const { pairs, zones } = await cacheGetOrResolve("npc-live-zones", detailCacheTtlSeconds, async () => {
+    const rows = await sql<{ npc_id: number; short_name: string; long_name: string }>`
+      select distinct se.npcID as npc_id, ps.zone as short_name, ps.long_name
+      from ${publicEnabledSpawnSubquery("ps")}
+      join spawnentry se on se.spawngroupID = ps.spawngroupID
+      join spawngroup sg on sg.id = se.spawngroupID
+    `.execute(db!);
+
+    return {
+      pairs: rows.rows.map((row) => [Number(row.npc_id), row.short_name] as [number, string]),
+      zones: Object.fromEntries(rows.rows.map((row) => [row.short_name, row.long_name ?? row.short_name]))
+    };
+  });
+
+  const links = new Map<string, ZoneLink>();
+  const index = new Map<number, ZoneLink[]>();
+
+  for (const [npcId, shortName] of pairs) {
+    let link = links.get(shortName);
+    if (!link) {
+      link = { shortName, longName: zones[shortName] ?? shortName, href: `/zones/${shortName}` };
+      links.set(shortName, link);
+    }
+
+    const existing = index.get(npcId);
+    if (existing) existing.push(link);
+    else index.set(npcId, [link]);
+  }
+
+  return index;
+}
+
+function zoneMatchesFilter(zone: ZoneLink, filter: string) {
+  return includesFolded(zone.longName, filter) || zone.shortName.toLowerCase() === filter.trim().toLowerCase();
+}
+
+/** Race ids whose display name matches, including the "Race 123" fallback. */
+function raceIdsMatchingFilter(filter: string) {
+  const ids = Object.keys(raceNames).map(Number).filter((id) => includesFolded(formatRace(id), filter));
+  const fallbackId = filter.trim().match(/^race (\d+)$/i)?.[1];
+  return fallbackId ? [...ids, Number(fallbackId)] : ids;
 }
 
 function npcSummaryMatchesFilters(npc: NpcSummary, filters: NpcFilters) {
-  if (filters.zone && !includesFolded(npc.zone, filters.zone)) return false;
   if (filters.race && !includesFolded(npc.race, filters.race)) return false;
   if (filters.className && !includesFolded(npc.klass, filters.className)) return false;
   if (filters.bodyType && !includesFolded(npc.bodyType ?? "", filters.bodyType)) return false;
@@ -2745,28 +2866,52 @@ function npcSummaryMatchesFilters(npc: NpcSummary, filters: NpcFilters) {
   return true;
 }
 
+const normalizedNpcNameSql = sql.raw(
+  "lower(trim(replace(replace(replace(replace(nt.name, '_', ' '), '#', ''), '!', ''), '~', '')))"
+);
+
+/**
+ * Orders exact names, then names starting with the query, ahead of incidental
+ * matches. Results are capped, so without this a common word fills the page with
+ * whatever else contains it and the NPC actually typed never appears.
+ */
+function npcNameRelevance(npcSearchPatterns: string[]) {
+  if (npcSearchPatterns.length === 0) return sql``;
+
+  const terms = npcSearchPatterns.map((pattern) => pattern.slice(1, -1));
+  const matches = (suffix: string) =>
+    sql.join(terms.map((term) => sql`${normalizedNpcNameSql} like ${`${term}${suffix}`}`), sql` or `);
+
+  return sql`case when ${matches("")} then 0 when ${matches("%")} then 1 else 2 end,`;
+}
+
+/** Same ranking for tables whose names need no normalisation. */
+function nameRelevance(query?: string) {
+  if (!query) return sql``;
+  return sql`case when name like ${escapeLikePattern(query)} then 0 when name like ${likePrefix(query)} then 1 else 2 end,`;
+}
+
 async function fetchCatalogNpcCandidateRows(query: string, npcSearchPatterns: string[], limit: number, offset: number) {
-  return sql<{ id: number; name: string; race: number; level: number; zone_name: string | null; zone_short_name: string | null }>`
-    select nt.id, nt.name, nt.race, nt.level, min(ps.long_name) as zone_name, min(ps.zone) as zone_short_name
+  const exactQueryId = parseExactNumericQueryId(query);
+
+  return sql<{ id: number; name: string; race: number; level: number }>`
+    select nt.id, nt.name, nt.race, nt.level
     from npc_types nt
-    left join spawnentry se on se.npcID = nt.id
-    left join spawngroup sg on sg.id = se.spawngroupID
-    left join ${publicEnabledSpawnSubquery("ps")} on ps.spawngroupID = sg.id
     where (
       nt.name like ${like(query)}
+      ${exactQueryId !== undefined ? sql`or nt.id = ${exactQueryId}` : sql``}
       ${npcSearchPatterns.length > 0
         ? sql`or ${sql.join(
             npcSearchPatterns.map(
               (pattern) =>
-                sql`lower(trim(replace(replace(replace(replace(nt.name, '_', ' '), '#', ''), '!', ''), '~', ''))) like ${pattern}`
+                sql`${normalizedNpcNameSql} like ${pattern}`
             ),
             sql` or `
           )}`
         : sql``}
     )
       and ${sql.raw(trackableNpcCondition("nt"))}
-    group by nt.id, nt.name, nt.race, nt.level
-    order by nt.name asc
+    order by ${exactQueryId !== undefined ? sql`case when nt.id = ${exactQueryId} then 0 else 1 end,` : sql``} ${npcNameRelevance(npcSearchPatterns)} nt.name asc, nt.id asc
     limit ${limit}
     offset ${offset}
   `.execute(db!);
@@ -2774,8 +2919,9 @@ async function fetchCatalogNpcCandidateRows(query: string, npcSearchPatterns: st
 
 async function collectCatalogNpcHits(query: string, npcSearchPatterns: string[]) {
   const hits: SearchHit[] = [];
-  const batchSize = catalogSearchTypeLimit * npcCandidateBatchMultiplier;
+  const batchSize = npcCandidateBatchSize;
   let offset = 0;
+  const liveZones = await getNpcLiveZoneIndex();
 
   while (hits.length < catalogSearchTypeLimit) {
     const rowResult = await fetchCatalogNpcCandidateRows(query, npcSearchPatterns, batchSize, offset);
@@ -2790,7 +2936,7 @@ async function collectCatalogNpcHits(query: string, npcSearchPatterns: string[])
 
     for (const row of rowResult.rows) {
       const zones = mergeZoneLinks(
-        npcLiveZoneLinks(row),
+        liveZones.get(row.id) ?? [],
         manualZoneLinksByNpcId.get(row.id) ?? [],
         lootChestZoneLinksByNpcId.get(row.id) ?? []
       );
@@ -2804,7 +2950,7 @@ async function collectCatalogNpcHits(query: string, npcSearchPatterns: string[])
         title: formatNpcName(row.name),
         href: `/npcs/${row.id}`,
         subtitle: `${formatRace(row.race)} • ${row.level}`,
-        tags: [summarizeZoneNames(zones), isNamedNpcName(row.name) ? "Named" : "Common"]
+        tags: [summarizeZonesForList(zones), isNamedNpcName(row.name) ? "Named" : "Common"]
       });
 
       if (hits.length >= catalogSearchTypeLimit) {
@@ -2822,7 +2968,13 @@ async function collectCatalogNpcHits(query: string, npcSearchPatterns: string[])
   return hits;
 }
 
-async function fetchNpcListCandidateRows(filters: NpcFilters, npcSearchPatterns: string[], limit: number, offset: number) {
+async function fetchNpcListCandidateRows(
+  filters: NpcFilters,
+  npcSearchPatterns: string[],
+  zoneNpcIds: number[] | null,
+  limit: number,
+  offset: number
+) {
   const clauses = [sql.raw(trackableNpcCondition("nt"))];
   const exactQueryId = parseExactNumericQueryId(filters.q);
 
@@ -2834,7 +2986,7 @@ async function fetchNpcListCandidateRows(filters: NpcFilters, npcSearchPatterns:
         ? sql`or ${sql.join(
             npcSearchPatterns.map(
               (pattern) =>
-                sql`lower(trim(replace(replace(replace(replace(nt.name, '_', ' '), '#', ''), '!', ''), '~', ''))) like ${pattern}`
+                sql`${normalizedNpcNameSql} like ${pattern}`
             ),
             sql` or `
           )}`
@@ -2857,6 +3009,15 @@ async function fetchNpcListCandidateRows(filters: NpcFilters, npcSearchPatterns:
     if (bodyTypeId) clauses.push(sql`nt.bodytype = ${Number(bodyTypeId)}`);
   }
 
+  if (filters.race) {
+    const raceIds = raceIdsMatchingFilter(filters.race);
+    clauses.push(raceIds.length > 0 ? sql`nt.race in (${sql.join(raceIds)})` : sql`false`);
+  }
+
+  if (zoneNpcIds) {
+    clauses.push(zoneNpcIds.length > 0 ? sql`nt.id in (${sql.join(zoneNpcIds)})` : sql`false`);
+  }
+
   if (typeof filters.merchant === "boolean") {
     clauses.push(filters.merchant ? sql`coalesce(nt.merchant_id, 0) > 0` : sql`coalesce(nt.merchant_id, 0) = 0`);
   }
@@ -2870,18 +3031,12 @@ async function fetchNpcListCandidateRows(filters: NpcFilters, npcSearchPatterns:
     bodytype: number;
     merchant_id: number;
     hp: number;
-    zone_name: string | null;
-    zone_short_name: string | null;
   }>`
-    select nt.id, nt.name, nt.race, nt.level, nt.class, nt.bodytype, nt.merchant_id, nt.hp,
-           min(ps.long_name) as zone_name, min(ps.zone) as zone_short_name
+    select nt.id, nt.name, nt.race, nt.level, nt.class, nt.bodytype, nt.merchant_id, nt.hp
     from npc_types nt
-    left join spawnentry se on se.npcID = nt.id
-    left join spawngroup sg on sg.id = se.spawngroupID
-    left join ${publicEnabledSpawnSubquery("ps")} on ps.spawngroupID = sg.id
     where ${sql.join(clauses, sql` and `)}
-    group by nt.id, nt.name, nt.race, nt.level, nt.class, nt.bodytype, nt.merchant_id, nt.hp
-    order by nt.level desc, nt.name asc
+    order by ${exactQueryId !== undefined ? sql`case when nt.id = ${exactQueryId} then 0 else 1 end,` : sql``}
+             ${npcNameRelevance(npcSearchPatterns)} nt.level desc, nt.name asc, nt.id asc
     limit ${limit}
     offset ${offset}
   `.execute(db!);
@@ -2889,11 +3044,23 @@ async function fetchNpcListCandidateRows(filters: NpcFilters, npcSearchPatterns:
 
 async function collectNpcSummaries(filters: NpcFilters, npcSearchPatterns: string[]) {
   const summaries: NpcSummary[] = [];
-  const batchSize = npcSummaryLimit * npcCandidateBatchMultiplier;
+  const batchSize = npcCandidateBatchSize;
   let offset = 0;
+  const liveZones = await getNpcLiveZoneIndex();
+  const zoneFilter = filters.zone;
+  const zoneNpcIds = zoneFilter
+    ? [
+        ...new Set([
+          ...[...liveZones].filter(([, zones]) => zones.some((zone) => zoneMatchesFilter(zone, zoneFilter))).map(([npcId]) => npcId),
+          // Their zones come from data files, so they are checked again below.
+          ...listManualZoneNpcIds(),
+          ...listLootChestSourceNpcIds()
+        ])
+      ]
+    : null;
 
   while (summaries.length < npcSummaryLimit) {
-    const rowResult = await fetchNpcListCandidateRows(filters, npcSearchPatterns, batchSize, offset);
+    const rowResult = await fetchNpcListCandidateRows(filters, npcSearchPatterns, zoneNpcIds, batchSize, offset);
     if (rowResult.rows.length === 0) {
       break;
     }
@@ -2905,11 +3072,11 @@ async function collectNpcSummaries(filters: NpcFilters, npcSearchPatterns: strin
 
     for (const row of rowResult.rows) {
       const zones = mergeZoneLinks(
-        npcLiveZoneLinks(row),
+        liveZones.get(row.id) ?? [],
         manualZoneLinksByNpcId.get(row.id) ?? [],
         lootChestZoneLinksByNpcId.get(row.id) ?? []
       );
-      if (zones.length === 0) {
+      if (zones.length === 0 || (zoneFilter && !zones.some((zone) => zoneMatchesFilter(zone, zoneFilter)))) {
         continue;
       }
 
@@ -2919,7 +3086,7 @@ async function collectNpcSummaries(filters: NpcFilters, npcSearchPatterns: strin
         race: formatRace(row.race),
         klass: formatNpcClass(row.class),
         level: String(row.level),
-        zone: summarizeZoneNames(zones),
+        zone: summarizeZonesForList(zones, zoneFilter),
         named: isNamedNpcName(row.name),
         bodyType: bodyTypeNameMap[row.bodytype] ?? `Body type ${row.bodytype}`,
         merchant: Number(row.merchant_id ?? 0) > 0,
@@ -3277,7 +3444,7 @@ async function fetchItemCandidateIds(filters: ItemFilters, limit: number) {
         sql`
           case
             when lower(Name) = ${filters.q.toLowerCase()} then 0
-            when lower(Name) like ${`${filters.q.toLowerCase()}%`} then 1
+            when lower(Name) like ${likePrefix(filters.q.toLowerCase())} then 1
             else 2
           end
         `,
@@ -3348,8 +3515,16 @@ function rankItemSearchResults(items: ItemSummary[], query?: string) {
   return ranked;
 }
 
+function scoreSpellName(name: string, query: string) {
+  const folded = foldApostrophes(name.toLowerCase());
+  if (folded === query) return 0;
+  if (folded.startsWith(query)) return 1;
+  return folded.includes(query) ? 2 : 3;
+}
+
 function sortSpellResults(results: SpellSummary[], filters: SpellFilters) {
   const sorted = [...results];
+  const nameQuery = foldApostrophes(filters.q?.trim().toLowerCase() ?? "");
   const exactQueryId = parseExactNumericQueryId(filters.q);
 
   sorted.sort((left, right) => {
@@ -3364,6 +3539,12 @@ function sortSpellResults(results: SpellSummary[], filters: SpellFilters) {
 
     if (filters.className && left.level !== right.level) {
       return left.level - right.level;
+    }
+
+    // Casting messages are searched too, so list spells matched by name first.
+    if (nameQuery) {
+      const relevance = scoreSpellName(left.name, nameQuery) - scoreSpellName(right.name, nameQuery);
+      if (relevance !== 0) return relevance;
     }
 
     return left.name.localeCompare(right.name);
@@ -3437,7 +3618,7 @@ export async function searchCatalog(query: string): Promise<SearchHit[]> {
           ${exactQueryId !== undefined ? sql`case when id = ${exactQueryId} then 0 else 1 end,` : sql``}
           case
             when lower(Name) = ${loweredQuery} then 0
-            when lower(Name) like ${`${loweredQuery}%`} then 1
+            when lower(Name) like ${likePrefix(loweredQuery)} then 1
             else 2
           end,
           Name asc
@@ -3452,39 +3633,40 @@ export async function searchCatalog(query: string): Promise<SearchHit[]> {
           ${exactQueryId !== undefined ? sql`case when id = ${exactQueryId} then 0 else 1 end,` : sql``}
           case
             when lower(name) = ${loweredQuery} then 0
-            when lower(name) like ${`${loweredQuery}%`} then 1
+            when lower(name) like ${likePrefix(loweredQuery)} then 1
             else 2
           end,
           name asc
         limit ${catalogSearchTypeLimit}
       `.execute(db!),
       collectCatalogNpcHits(query, npcSearchPatterns),
-      sql<{ short_name: string; long_name: string; expansion: number; min_level: number; max_level: number }>`
-        select short_name, long_name, expansion, min_level, max_level
+      sql<{ zoneidnumber: number; short_name: string; long_name: string; expansion: number; min_level: number; max_level: number }>`
+        select zoneidnumber, short_name, long_name, expansion, min_level, max_level
         from zone
         where coalesce(version, 0) = 0
           and coalesce(min_status, 0) <= ${publicZoneStatusCeiling}
-          and (short_name like ${like(query)} or long_name like ${like(query)})
-        order by long_name asc
+          and (short_name like ${like(query)} or long_name like ${like(query)} ${exactQueryId !== undefined ? sql`or zoneidnumber = ${exactQueryId}` : sql``})
+        order by ${exactQueryId !== undefined ? sql`case when zoneidnumber = ${exactQueryId} then 0 else 1 end,` : sql``} long_name asc
         limit ${catalogSearchTypeLimit}
       `.execute(db!),
       sql<{ id: number; name: string }>`
         select id, name
         from faction_list
-        where name like ${like(query)}
-        order by name asc
+        where name like ${like(query)} ${exactQueryId !== undefined ? sql`or id = ${exactQueryId}` : sql``}
+        order by ${exactQueryId !== undefined ? sql`case when id = ${exactQueryId} then 0 else 1 end,` : sql``} ${nameRelevance(query)} name asc
         limit ${catalogSearchTypeLimit}
       `.execute(db!),
       sql<{ id: number; name: string; tradeskill: number; trivial: number }>`
         select id, name, tradeskill, trivial
         from tradeskill_recipe
-        where name like ${like(query)}
+        where (name like ${like(query)} ${exactQueryId !== undefined ? sql`or id = ${exactQueryId}` : sql``})
           and ${sql.raw(enabledRecipeCondition("tradeskill_recipe"))}
-        order by name asc
+        order by ${exactQueryId !== undefined ? sql`case when id = ${exactQueryId} then 0 else 1 end,` : sql``} ${nameRelevance(query)} name asc
         limit ${catalogSearchTypeLimit}
       `.execute(db!)
     ]);
     const dbHits: SearchHit[] = [];
+    const suggestedZoneLevels = zoneRows.rows.length > 0 ? await getSuggestedZoneLevels() : new Map<string, string>();
 
     for (const row of itemRows.rows) {
       dbHits.push({
@@ -3517,10 +3699,11 @@ export async function searchCatalog(query: string): Promise<SearchHit[]> {
     for (const row of zoneRows.rows) {
       dbHits.push({
         id: row.short_name,
+        recordId: String(row.zoneidnumber),
         type: "zone",
         title: row.long_name,
         href: `/zones/${row.short_name}`,
-        subtitle: `${formatZoneEra(row.short_name, row.expansion)} • ${formatLevelRange(row.min_level, row.max_level)}`,
+        subtitle: `${formatZoneEra(row.short_name, row.expansion)} • Levels ${resolveZoneLevelRange(row.short_name, row.min_level, row.max_level, suggestedZoneLevels)}`,
         tags: []
       });
     }
@@ -3592,7 +3775,7 @@ export async function getItemAvailability(id: number): Promise<ItemAvailability>
 export async function getItemDetail(id: number): Promise<ItemDetail | undefined> {
   requireDatabaseConnection();
 
-  return (async () => {
+  return cacheGetOrResolve(`item-detail:${id}`, detailCacheTtlSeconds, async () => {
     const result = await sql<{
       id: number;
       name: string;
@@ -4104,13 +4287,13 @@ export async function getItemDetail(id: number): Promise<ItemDetail | undefined>
       usedInRecipes
     };
     return detail;
-  })();
+  });
 }
 
 export async function listSpells(filters: SpellFilters = {}) {
   requireDatabaseConnection();
 
-  return (async () => {
+  return cacheGetOrResolve(listCacheKey("spells", filters), listCacheTtlSeconds, async () => {
     const clauses = [];
     const classId = classIdFromName(filters.className);
     const exactQueryId = parseExactNumericQueryId(filters.q);
@@ -4164,8 +4347,9 @@ export async function listSpells(filters: SpellFilters = {}) {
             sql`
               case
                 when lower(name) = ${filters.q.toLowerCase()} then 0
-                when lower(name) like ${`${filters.q.toLowerCase()}%`} then 1
-                else 2
+                when lower(name) like ${likePrefix(filters.q.toLowerCase())} then 1
+                when lower(name) like ${like(filters.q.toLowerCase())} then 2
+                else 3
               end
             `
           ]
@@ -4183,7 +4367,7 @@ export async function listSpells(filters: SpellFilters = {}) {
       from spells_new
       ${whereClause}
       ${orderByClause}
-      limit 5000
+      limit ${resultLimits.spells}
     `.execute(db!);
 
     const results = rows.rows
@@ -4192,8 +4376,15 @@ export async function listSpells(filters: SpellFilters = {}) {
         const searchableClasses = classes.filter((entry) => entry.level <= spellSearchLevelCap);
         const enforcePublicLevelCap = !filters.q || Boolean(filters.className || filters.level);
         const visibleClasses = enforcePublicLevelCap ? searchableClasses : classes;
+        const requestedLevel = filters.level;
+        const matchesRequestedLevel = (level: number) =>
+          !requestedLevel ||
+          (filters.levelMode === "min" ? level >= requestedLevel : filters.levelMode === "max" ? level <= requestedLevel : level === requestedLevel);
         const primaryClass =
-          visibleClasses.find((entry) => (filters.className ? includesFolded(entry.klass, filters.className) : true)) ?? visibleClasses[0];
+          visibleClasses.find(
+            (entry) =>
+              (!filters.className || includesFolded(entry.klass, filters.className)) && matchesRequestedLevel(entry.level)
+          ) ?? visibleClasses[0];
         const noPlayerClasses = classes.length === 0;
         return {
           id: Number(row.id),
@@ -4228,13 +4419,13 @@ export async function listSpells(filters: SpellFilters = {}) {
       })
       .map(({ _allClassCount: _discardedClassCount, _visibleClassCount: _discardedVisibleClassCount, _enforcePublicLevelCap: _discardedCapFlag, ...spell }) => spell);
     return sortSpellResults(results, filters);
-  })();
+  });
 }
 
 export async function getSpellDetail(id: number): Promise<SpellDetail | undefined> {
   requireDatabaseConnection();
 
-  return (async () => {
+  return cacheGetOrResolve(`spell-detail:${id}`, detailCacheTtlSeconds, async () => {
     const result = await sql<Record<string, unknown>>`
       select id, name, new_icon, skill, teleport_zone, mana, targettype, resisttype, cast_on_you, cast_on_other, you_cast, other_casts, spell_fades,
              cast_time, recovery_time, recast_time, \`range\`, aoerange, aemaxtargets, AEDuration, buffdurationformula, buffduration,
@@ -4382,13 +4573,13 @@ export async function getSpellDetail(id: number): Promise<SpellDetail | undefine
         icon: String(entry.icon ?? 0)
       }))
     };
-  })();
+  });
 }
 
 export async function listNpcs(filters: NpcFilters = {}) {
   requireDatabaseConnection();
 
-  return (async () => {
+  return cacheGetOrResolve(listCacheKey("npcs", filters), listCacheTtlSeconds, async () => {
     const normalizedFilters: NpcFilters = {
       q: normalizeText(filters.q),
       zone: normalizeText(filters.zone),
@@ -4404,13 +4595,13 @@ export async function listNpcs(filters: NpcFilters = {}) {
     };
     const npcSearchPatterns = npcSearchTerms(normalizedFilters.q).map((term) => like(term));
     return collectNpcSummaries(normalizedFilters, npcSearchPatterns);
-  })();
+  });
 }
 
 export async function getNpcDetail(id: number): Promise<NpcDetail | undefined> {
   requireDatabaseConnection();
 
-  return (async () => {
+  return cacheGetOrResolve(`npc-detail:${id}`, detailCacheTtlSeconds, async () => {
     const result = await sql<{
       id: number;
       name: string;
@@ -4674,13 +4865,32 @@ export async function getNpcDetail(id: number): Promise<NpcDetail | undefined> {
       }
     };
     return detail;
-  })();
+  });
+}
+
+/**
+ * Most zone rows carry no level bounds, which formats as "All levels" and tells
+ * the player nothing. Fall back to the band derived from the zone's own NPCs.
+ */
+function resolveZoneLevelRange(
+  shortName: string,
+  minLevel: number | null,
+  maxLevel: number | null,
+  suggestedLevels: Map<string, string>
+) {
+  const range = formatLevelRange(minLevel, maxLevel);
+  return range === "All levels" ? suggestedLevels.get(shortName) ?? "—" : range;
+}
+
+async function getSuggestedZoneLevels() {
+  const zones = await getZonesByLevel();
+  return new Map(zones.filter((zone) => zone.suggestedLevel !== "Unknown").map((zone) => [zone.shortName, zone.suggestedLevel]));
 }
 
 export async function listZones(filters: ZoneFilters = {}) {
   requireDatabaseConnection();
 
-  return (async () => {
+  return cacheGetOrResolve(listCacheKey("zones", filters), detailCacheTtlSeconds, async () => {
     const rows = await sql<{ short_name: string; long_name: string; zoneidnumber: number; expansion: number; min_level: number; max_level: number; note: string | null; spawns: number }>`
       select z.short_name, z.long_name, z.zoneidnumber, z.expansion, z.min_level, z.max_level, z.note, count(s2.spawn2_id) as spawns
       from zone z
@@ -4692,6 +4902,8 @@ export async function listZones(filters: ZoneFilters = {}) {
       order by z.long_name asc
     `.execute(db!);
 
+    const suggestedLevels = await getSuggestedZoneLevels();
+
     return rows.rows
       .map((row) => ({
         id: row.zoneidnumber,
@@ -4699,11 +4911,11 @@ export async function listZones(filters: ZoneFilters = {}) {
         longName: row.long_name,
         spawns: Number(row.spawns ?? 0),
         era: formatZoneEra(row.short_name, row.expansion),
-        levelRange: formatLevelRange(row.min_level, row.max_level),
+        levelRange: resolveZoneLevelRange(row.short_name, row.min_level, row.max_level, suggestedLevels),
         population: row.note?.trim() || "Live zone data"
       }))
       .filter((zone) => matchesZoneEraFilter(zone, filters.era));
-  })();
+  });
 }
 
 export async function listZoneEras() {
@@ -4742,7 +4954,7 @@ export async function getZonesByEra(era: string) {
 export async function getZonesByLevel() {
   requireDatabaseConnection();
 
-  return (async () => {
+  return cacheGetOrResolve("zones-by-level", detailCacheTtlSeconds, async () => {
     const rows = await sql<{
       zoneidnumber: number;
       short_name: string;
@@ -4815,13 +5027,13 @@ export async function getZonesByLevel() {
     });
 
     return zones;
-  })();
+  });
 }
 
 export async function getZoneDetail(shortName: string): Promise<ZoneDetail | undefined> {
   requireDatabaseConnection();
 
-  return (async () => {
+  return cacheGetOrResolve(`zone-detail:${shortName.toLowerCase()}`, detailCacheTtlSeconds, async () => {
     const result = await sql<{
       short_name: string;
       long_name: string;
@@ -5313,7 +5525,8 @@ export async function getZoneDetail(shortName: string): Promise<ZoneDetail | und
       era: formatZoneEra(zone.short_name, zone.expansion),
       levelRange: displayRange,
       population: zone.note?.trim() || `${bestiary.length} creatures indexed across ${spawnLocationRows.rows.length} spawn points.`,
-      safePoint: `${Math.floor(zone.safe_x ?? 0)} / ${Math.floor(zone.safe_y ?? 0)} / ${Math.floor(zone.safe_z ?? 0)}`,
+      // EverQuest's /loc order is Y, X, Z, which is what every other location here uses.
+      safePoint: `${Math.floor(zone.safe_y ?? 0)} / ${Math.floor(zone.safe_x ?? 0)} / ${Math.floor(zone.safe_z ?? 0)}`,
       encounterRange,
       spawnPoints: spawnLocationRows.rows.length,
       craftingStations: effectiveCraftingObjectRows.length,
@@ -5328,7 +5541,7 @@ export async function getZoneDetail(shortName: string): Promise<ZoneDetail | und
       spawnGroups
     };
     return detail;
-  })();
+  });
 }
 
 type FactionRelationshipFilter = "raises" | "lowers" | "both" | "none";
@@ -5342,7 +5555,7 @@ export type FactionFilters = {
 export async function listFactions(filters: FactionFilters = {}) {
   requireDatabaseConnection();
 
-  return (async () => {
+  return cacheGetOrResolve(listCacheKey("factions", filters), detailCacheTtlSeconds, async () => {
     const clauses = [sql`1 = 1`];
     const trimmedQuery = filters.q?.trim();
     const numericQuery = trimmedQuery && /^\d+$/.test(trimmedQuery) ? Number(trimmedQuery) : null;
@@ -5418,13 +5631,13 @@ export async function listFactions(filters: FactionFilters = {}) {
       raisedByCount: Number(row.raised_by_count ?? 0),
       loweredByCount: Number(row.lowered_by_count ?? 0)
     }));
-  })();
+  });
 }
 
 export async function getFactionDetail(id: number): Promise<FactionDetail | undefined> {
   requireDatabaseConnection();
 
-  return (async () => {
+  return cacheGetOrResolve(`faction-detail:${id}`, detailCacheTtlSeconds, async () => {
     const factionResult = await sql<{ id: number; name: string }>`
       select id, name
       from faction_list
@@ -5448,8 +5661,8 @@ export async function getFactionDetail(id: number): Promise<FactionDetail | unde
         where nf.primaryfaction = ${id}
           and ${sql.raw(trackableNpcCondition("nt"))}
       `.execute(db!),
-      sql<{ id: number; name: string }>`
-        select distinct nt.id, nt.name
+      sql<{ id: number; name: string; level: number }>`
+        select distinct nt.id, nt.name, nt.level
         from npc_faction_entries nfe
         join npc_faction nf on nf.id = nfe.npc_faction_id
         join npc_types nt on nt.npc_faction_id = nf.id
@@ -5461,8 +5674,8 @@ export async function getFactionDetail(id: number): Promise<FactionDetail | unde
           and ${sql.raw(trackableNpcCondition("nt"))}
         order by nt.name asc
       `.execute(db!),
-      sql<{ id: number; name: string }>`
-        select distinct nt.id, nt.name
+      sql<{ id: number; name: string; level: number }>`
+        select distinct nt.id, nt.name, nt.level
         from npc_faction_entries nfe
         join npc_faction nf on nf.id = nfe.npc_faction_id
         join npc_types nt on nt.npc_faction_id = nf.id
@@ -5487,23 +5700,28 @@ export async function getFactionDetail(id: number): Promise<FactionDetail | unde
       loweredByCount: loweredRows.rows.length,
       overview:
         alignedZone !== "—"
-          ? `${row.name} is a tracked faction with NPC presence aligned to ${alignedZone}.`
-          : `${row.name} is a tracked faction in the EQEmu data set.`,
-      raisedBy: raisedRows.rows.map((entry) => ({ id: entry.id, name: entry.name, href: `/npcs/${entry.id}` })),
-      loweredBy: loweredRows.rows.map((entry) => ({ id: entry.id, name: entry.name, href: `/npcs/${entry.id}` }))
+          ? `Mostly found in ${alignedZone}. The lists below show which kills raise or lower your standing.`
+          : "The lists below show which kills raise or lower your standing.",
+      raisedBy: raisedRows.rows.map((entry) => ({ id: entry.id, name: formatNpcName(entry.name) || `NPC ${entry.id}`, level: Number(entry.level ?? 0), href: `/npcs/${entry.id}` })),
+      loweredBy: loweredRows.rows.map((entry) => ({ id: entry.id, name: formatNpcName(entry.name) || `NPC ${entry.id}`, level: Number(entry.level ?? 0), href: `/npcs/${entry.id}` }))
     };
-  })();
+  });
 }
 
 export async function listRecipes(filters: RecipeFilters = {}) {
   requireDatabaseConnection();
 
-  return (async () => {
+  return cacheGetOrResolve(listCacheKey("recipes", filters), listCacheTtlSeconds, async () => {
     const clauses = [sql`1 = 1`];
     const isPoisonSearch = Boolean(filters.tradeskill && includesFolded("Poison", filters.tradeskill));
 
+    const exactRecipeId = parseExactNumericQueryId(filters.q);
     if (filters.q) {
-      clauses.push(sql`name like ${like(filters.q)}`);
+      clauses.push(
+        exactRecipeId !== undefined
+          ? sql`(name like ${like(filters.q)} or id = ${exactRecipeId})`
+          : sql`name like ${like(filters.q)}`
+      );
     }
 
     const tradeskillIds = resolveRecipeTradeskillIds(filters.tradeskill);
@@ -5544,8 +5762,9 @@ export async function listRecipes(filters: RecipeFilters = {}) {
       from tradeskill_recipe
       where ${sql.raw(enabledRecipeCondition("tradeskill_recipe"))}
         and ${sql.join(clauses, sql` and `)}
-      order by name asc
-      limit 100
+      order by ${exactRecipeId !== undefined ? sql`case when id = ${exactRecipeId} then 0 else 1 end,` : sql``}
+               ${nameRelevance(filters.q)} name asc
+      limit ${resultLimits.recipes}
     `.execute(db!);
 
     return rows.rows.map((row) => ({
@@ -5555,13 +5774,13 @@ export async function listRecipes(filters: RecipeFilters = {}) {
       trivial: Number(row.trivial ?? 0),
       result: "—"
     }));
-  })();
+  });
 }
 
 export async function getRecipeDetail(id: number): Promise<RecipeDetail | undefined> {
   requireDatabaseConnection();
 
-  return (async () => {
+  return cacheGetOrResolve(`recipe-detail:${id}`, detailCacheTtlSeconds, async () => {
     const recipeResult = await sql<{
       id: number;
       name: string;
@@ -5726,13 +5945,13 @@ export async function getRecipeDetail(id: number): Promise<RecipeDetail | undefi
       failureReturns,
       salvageReturns
     };
-  })();
+  });
 }
 
 export async function listPets(filters: PetFilters = {}): Promise<PetSummary[]> {
   requireDatabaseConnection();
 
-  return (async () => {
+  return cacheGetOrResolve(listCacheKey("pets", filters), detailCacheTtlSeconds, async () => {
     const requestedClasses = (filters.classNames?.length ? filters.classNames : filters.className ? [filters.className] : [])
       .map((entry) => entry.trim())
       .filter(Boolean);
@@ -5811,13 +6030,13 @@ export async function listPets(filters: PetFilters = {}): Promise<PetSummary[]> 
         )
         .map((entry) => [`${entry.ownerClassId}:${entry.spellId}`, entry])
     ).values()];
-  })();
+  });
 }
 
 export async function getPetDetail(id: number): Promise<PetDetail | undefined> {
   requireDatabaseConnection();
 
-  return (async () => {
+  return cacheGetOrResolve(`pet-detail:${id}`, detailCacheTtlSeconds, async () => {
     const result = await sql<Record<string, unknown>>`
       select
         s.id as spell_id,
@@ -5866,7 +6085,7 @@ export async function getPetDetail(id: number): Promise<PetDetail | undefined> {
       maxDamage: Number(row.maxdmg ?? 0)
     };
     return detail;
-  })();
+  });
 }
 
 export function listTasks(_q?: string): TaskDetail[] {

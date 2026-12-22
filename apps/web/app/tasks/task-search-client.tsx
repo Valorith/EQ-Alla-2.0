@@ -173,7 +173,8 @@ export function TaskSearchClient({ initialQuery }: TaskSearchClientProps) {
 
     if (nextKey !== currentUrlKeyRef.current) {
       currentUrlKeyRef.current = nextKey;
-      router.replace(nextHref, { scroll: false });
+      setIsFetching(true);
+      router.push(nextHref, { scroll: false });
       return;
     }
 
@@ -235,7 +236,7 @@ export function TaskSearchClient({ initialQuery }: TaskSearchClientProps) {
       } catch (searchError) {
         if (controller.signal.aborted) return;
         console.error(searchError);
-        setError("Could not refresh task results. Showing the last successful search.");
+        setError("Could not load task results. Check your connection and try again.");
       } finally {
         if (abortRef.current === controller) {
           abortRef.current = null;
@@ -297,50 +298,53 @@ export function TaskSearchClient({ initialQuery }: TaskSearchClientProps) {
         />
       ) : null}
 
-      <SectionCard title={resultTitle} announceTitle>
-        <div className="relative">
-          {showResults && results.length > 0 ? (
-            <div className={isFetching ? "transition duration-200 opacity-40 blur-[2px]" : undefined}>
-              <SimpleTable
-                columns={taskTableColumnLabels}
-                stickyColumnIndex={0}
-                sort={tableSort}
-                rowKeys={pagedResults.map((task) => task.id)}
-                rows={pagedResults.map((task) => [
-                  <Link key={task.id} href={`/tasks/${task.id}`} className={rowLinkClass}>
-                    {task.title}
-                  </Link>,
-                  task.zone.longName,
-                  task.levelRange,
-                  task.reward
-                ])}
-              />
-              <PaginationControls
-                currentPage={visiblePage}
-                totalPages={totalPages}
-                totalItems={results.length}
-                pageSize={taskResultsPerPage}
-                onPageChange={setPage}
-              />
-            </div>
-          ) : showResults ? (
-            isFetching ? (
-              <TableSkeleton columnCount={4} />
-            ) : activeQuery !== displayKey ? (
-              <SearchPrompt message="Press Search to apply this query." />
+      {/* A failed search has no count to report; the notice above says what happened. */}
+      {error && results.length === 0 ? null : (
+        <SectionCard title={resultTitle} announceTitle>
+          <div className="relative">
+            {showResults && results.length > 0 ? (
+              <div className={isFetching ? "transition duration-200 opacity-40 blur-[2px]" : undefined}>
+                <SimpleTable
+                  columns={taskTableColumnLabels}
+                  stickyColumnIndex={0}
+                  sort={tableSort}
+                  rowKeys={pagedResults.map((task) => task.id)}
+                  rows={pagedResults.map((task) => [
+                    <Link key={task.id} href={`/tasks/${task.id}`} className={rowLinkClass}>
+                      {task.title}
+                    </Link>,
+                    task.zone.longName,
+                    task.levelRange,
+                    task.reward
+                  ])}
+                />
+                <PaginationControls
+                  currentPage={visiblePage}
+                  totalPages={totalPages}
+                  totalItems={results.length}
+                  pageSize={taskResultsPerPage}
+                  onPageChange={setPage}
+                />
+              </div>
+            ) : showResults ? (
+              isFetching ? (
+                <TableSkeleton columnCount={4} />
+              ) : activeQuery !== displayKey ? (
+                <SearchPrompt message="Press Search to apply this query." />
+              ) : (
+                <SearchPrompt message="No tasks matched this search." />
+              )
             ) : (
-              <SearchPrompt message="No tasks matched this search." />
-            )
-          ) : (
-            <SearchPrompt message="Enter a task name to load results." />
-          )}
+              <SearchPrompt message="Enter a task name to load results." />
+            )}
 
-          {isFetching && results.length > 0 ? (
-            <ClassLoadingIndicator overlay message="Loading tasks" detail="Reviewing quests, zones, and rewards." />
-          ) : null}
-        </div>
-        {resolvedTiming ? <p className="pt-1 text-right text-[11px] uppercase tracking-[0.16em] text-[#9f8e79]">{resolvedTiming}</p> : null}
-      </SectionCard>
+            {isFetching && results.length > 0 ? (
+              <ClassLoadingIndicator overlay message="Loading tasks" detail="Reviewing quests, zones, and rewards." />
+            ) : null}
+          </div>
+          {resolvedTiming ? <p className="pt-1 text-right text-[11px] uppercase tracking-[0.16em] text-[#9f8e79]">{resolvedTiming}</p> : null}
+        </SectionCard>
+      )}
     </>
   );
 }

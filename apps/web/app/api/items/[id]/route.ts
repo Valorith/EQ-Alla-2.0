@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
-import { getItemAvailability, getItemDetail } from "@eq-alla/data";
+import { getItemAvailability, getItemDetail, parseRecordId } from "@eq-alla/data";
 
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
-  const itemId = Number(id);
+  const itemId = parseRecordId(id);
 
-  if (!Number.isInteger(itemId) || itemId <= 0) {
+  if (!itemId) {
     return NextResponse.json({ error: "Not found", code: "ITEM_NOT_FOUND" }, { status: 404 });
   }
 

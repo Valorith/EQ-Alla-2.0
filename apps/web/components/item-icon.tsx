@@ -1,3 +1,5 @@
+import { IconImage } from "./icon-image";
+
 type ItemIconProps = {
   icon: string;
   name: string;
@@ -6,39 +8,20 @@ type ItemIconProps = {
 };
 
 const iconSizes = {
-  xs: "size-8 rounded-lg text-[10px]",
-  sm: "size-9 rounded-xl text-xs",
-  md: "size-12 rounded-2xl text-sm",
-  lg: "size-16 rounded-[20px] text-lg"
+  xs: { className: "size-8 rounded-lg text-[10px]", pixels: 32 },
+  sm: { className: "size-9 rounded-xl text-xs", pixels: 36 },
+  md: { className: "size-12 rounded-2xl text-sm", pixels: 48 },
+  lg: { className: "size-16 rounded-[20px] text-lg", pixels: 64 }
 } as const;
 
-function getRemoteIconSrc(icon: string) {
-  return /^\d+$/.test(icon) ? `/assets/item-icons/item_${icon}.png` : null;
-}
-
 export function ItemIcon({ icon, name, size = "md", tooltipItemId }: ItemIconProps) {
-  const remoteSrc = getRemoteIconSrc(icon);
-  const tooltipProps = tooltipItemId ? { "data-item-tooltip-id": String(tooltipItemId) } : {};
-
-  if (remoteSrc) {
-    return (
-      <img
-        src={remoteSrc}
-        alt=""
-        aria-hidden="true"
-        {...tooltipProps}
-        className={`${iconSizes[size]} border border-white/12 bg-black/20 object-cover shadow-[0_10px_24px_rgba(7,10,15,0.16)]`}
-      />
-    );
-  }
-
   return (
-    <div
-      aria-hidden="true"
-      {...tooltipProps}
-      className={`${iconSizes[size]} flex items-center justify-center border border-white/12 bg-[linear-gradient(180deg,rgba(255,255,255,0.18),rgba(255,255,255,0.06))] font-semibold uppercase text-white shadow-[0_10px_24px_rgba(7,10,15,0.16)]`}
-    >
-      {name.slice(0, 2)}
-    </div>
+    <IconImage
+      src={/^\d+$/.test(icon) ? `/assets/item-icons/item_${icon}.png` : null}
+      name={name}
+      pixelSize={iconSizes[size].pixels}
+      className={iconSizes[size].className}
+      tooltipItemId={tooltipItemId}
+    />
   );
 }

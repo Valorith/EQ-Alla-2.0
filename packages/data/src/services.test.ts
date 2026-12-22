@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { sql } from "kysely";
 import {
   bodyTypeNameMap,
@@ -36,6 +36,7 @@ import {
   spellSearchLevelCap,
   zoneByLevelCap
 } from "./index";
+import { clearMemoryCache } from "./cache";
 import { getDb } from "./db";
 import { getSpellEffectName, resolveSpellEffectDirection, summarizeSpellEffects } from "./spell-effects";
 
@@ -46,6 +47,8 @@ function ignoredNpcSpawnContentFlagsSql() {
 }
 
 describe("catalog services", () => {
+  beforeEach(() => clearMemoryCache());
+
   it("filters items by tradeable flag", async () => {
     const tradeableItems = await listItems({ tradeable: true });
     expect(tradeableItems.every((item) => item.tradeable)).toBe(true);
@@ -459,6 +462,7 @@ describe("catalog services", () => {
     );
 
     process.env.EQ_MANUAL_NPC_ZONE_OVERRIDES_PATH = overridePath;
+    clearMemoryCache();
 
     try {
       const npc = await getNpcDetail(sample.npc_id);
@@ -551,6 +555,7 @@ describe("catalog services", () => {
     );
 
     process.env.EQ_MANUAL_NPC_ZONE_OVERRIDES_PATH = overridePath;
+    clearMemoryCache();
 
     try {
       const npcs = await listNpcs({ q: sample.name });

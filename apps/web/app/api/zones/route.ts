@@ -1,18 +1,10 @@
-import { NextResponse } from "next/server";
 import { listZones } from "@eq-alla/data";
+import { respondWithCatalog } from "../respond";
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const q = searchParams.get("q") ?? undefined;
   const era = searchParams.get("era") ?? undefined;
-  const data = await listZones({ q, era });
 
-  return NextResponse.json(
-    { data },
-    {
-      headers: {
-        "Cache-Control": "public, max-age=30, stale-while-revalidate=120"
-      }
-    }
-  );
+  return respondWithCatalog("Zone search", () => listZones({ q, era }));
 }

@@ -45,8 +45,9 @@ test("missing routes show the branded archive not-found page", async ({ page }) 
 });
 
 test("missing entity detail routes show the branded archive not-found page", async ({ page }) => {
-  await page.goto("/npcs/999999999");
+  const response = await page.goto("/npcs/999999999");
 
+  expect(response?.status()).toBe(404);
   await expect(page.getByRole("heading", { name: /This record isn't in the archive/i })).toBeVisible();
   await expect(page.getByRole("searchbox", { name: /Search items, NPCs, zones/i })).toBeVisible();
 });
@@ -66,7 +67,8 @@ test("unknown legacy php routes fall back to the home page", async ({ page }) =>
 });
 
 test("spell rows keep their applied class while draft class filters are pending", async ({ page }) => {
-  await page.goto("/spells?q=torrent");
+  // Alphabetical order keeps the row on the first page.
+  await page.goto("/spells?q=torrent&sort=name");
 
   const draughtRow = page.getByRole("row").filter({ hasText: "Draught of Fire" });
   await expect(draughtRow).toContainText("Wizard");
@@ -84,4 +86,119 @@ test("spell rows keep their applied class while draft class filters are pending"
   await expect(page.getByText(/^Level 0$/)).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Torrent of Hate" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Draught of Fire" })).toHaveCount(0);
+});
+
+for (const path of ["/items/abc", "/npcs/abc", "/spells/1.5", "/recipes/-1", "/factions/abc", "/pets/abc", "/spawngroups/abc", "/zones/by-era/not-an-era"]) {
+  test(`malformed route ${path} is a 404, not a server error`, async ({ request }) => {
+    expect((await request.get(path)).status()).toBe(404);
+  });
+}
+
+test("zones are listed without searching and filter as you type", async ({ page }) => {
+  await page.goto("/zones");
+  const rows = page.locator("#main-content tbody tr");
+  await expect(rows.first()).toBeVisible();
+
+  await page.getByRole("searchbox", { name: /Zone name/ }).fill("mistmoore");
+  await expect(rows.first()).toContainText(/mistmoore/i);
+  await expect(page).toHaveURL(/[?&]q=mistmoore/);
+
+  await page.locator("#main-content tbody a").first().click();
+  await expect(page.getByLabel("Breadcrumb")).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("searchbox", { name: /Zone name/ })).toHaveValue("mistmoore");
+});
+
+test("back returns to the previous search and its scroll position", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await page.goto("/items?q=cloak");
+  await expect(page.locator('#main-content a[href^="/items/"]').first()).toBeVisible({ timeout: 20_000 });
+
+  await page.getByRole("searchbox", { name: "Item name or ID" }).fill("sword");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(page).toHaveURL(/q=sword/);
+  await expect(page.locator("#main-content tbody a").first()).toContainText(/sword/i, { timeout: 20_000 });
+
+  const main = page.locator("#main-content");
+  await main.evaluate((element) => element.scrollTo(0, 500));
+  const scrolled = await main.evaluate((element) => element.scrollTop);
+  expect(scrolled).toBeGreaterThan(200);
+  await page.locator("#main-content tbody a").nth(9).click();
+  await expect(page).toHaveURL(/\/items\/\d+$/);
+
+  await page.goBack();
+  await expect.poll(() => main.evaluate((element) => element.scrollTop), { timeout: 10_000 }).toBeGreaterThan(scrolled - 5);
+
+  await page.goBack();
+  await expect(page.getByRole("searchbox", { name: "Item name or ID" })).toHaveValue("cloak");
+});
+
+test("home search shows one result heading and updates in place", async ({ page }) => {
+  await page.goto("/?q=sword");
+  await expect(page.getByRole("heading", { name: /results for “sword”/ })).toBeVisible({ timeout: 20_000 });
+
+  const search = page.locator("#main-content").getByRole("searchbox");
+  await search.fill("guard");
+  await search.press("Enter");
+  await expect(page).toHaveURL(/q=guard/);
+  await expect(page.getByRole("heading", { name: /results for “guard”/ })).toBeVisible({ timeout: 20_000 });
+});
+
+test("pets keep the picked classes when returning from a spell", async ({ page }) => {
+  await page.goto("/pets");
+  await page.getByRole("button", { name: /Magician/ }).click();
+  await expect(page).toHaveURL(/classes=Magician/);
+
+  const spellLink = page.locator('main a[href^="/spells/"]').first();
+  await spellLink.click();
+  await expect(page).toHaveURL(/\/spells\/\d+/);
+
+  await page.goBack();
+  await expect(page).toHaveURL(/classes=Magician/);
+  await expect(spellLink).toBeVisible();
+});
+
+test("removing the last item filter returns to an empty search", async ({ page }) => {
+  await page.goto("/items?q=cloak");
+  await expect(page.locator('main a[href^="/items/"]').first()).toBeVisible();
+  await page.getByRole("button", { name: /remove.*cloak/i }).click();
+  await expect(page).toHaveURL(/\/items$/);
+  await expect(page.locator('main a[href^="/items/"]')).toHaveCount(0);
+});
+
+test("npc filters work without a name", async ({ page }) => {
+  await page.goto("/npcs?minLevel=50");
+  await expect(page.locator('main a[href^="/npcs/"]').first()).toBeVisible();
+});
+
+test("zone era links resolve aliases and ignore unknown values", async ({ page }) => {
+  await page.goto("/zones?era=ruins-of-kunark");
+  await expect(page.locator('select[name="era"]')).toHaveValue("Ruins of Kunark");
+  await page.goto("/zones?era=s");
+  await expect(page.locator('select[name="era"]')).toHaveValue("");
+});
+
+test("a slow search still returns to the scroll position on Back", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await page.goto("/npcs?minLevel=50");
+  const main = page.locator("#main-content");
+  const link = page.locator("#main-content tbody a").nth(12);
+  await link.scrollIntoViewIfNeeded();
+  await main.evaluate((element) => element.scrollBy(0, 200));
+  const scrolled = await main.evaluate((element) => element.scrollTop);
+  await link.click();
+  await expect(page).toHaveURL(/\/(npcs|zones)\/[^?]+$/);
+
+  await page.evaluate(() => sessionStorage.clear());
+  await page.route("**/api/npcs*", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 4_500));
+    await route.continue();
+  });
+  await page.goBack();
+  await expect.poll(() => main.evaluate((element) => element.scrollTop), { timeout: 12_000 }).toBeGreaterThan(scrolled - 5);
+});
+
+test("numeric searches open on the record with that ID", async ({ page }) => {
+  await page.goto("/?q=1001");
+  await expect(page.locator('#main-content a[href$="/1001"]').first()).toBeVisible({ timeout: 20_000 });
 });

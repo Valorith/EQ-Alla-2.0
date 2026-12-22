@@ -27,6 +27,25 @@ export function syncSearchParam(name: string, value: string | null) {
   window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
 }
 
+/**
+ * Writes filter params from a click or keystroke and tells the Next router about
+ * them, so `useSearchParams` and later links see the new URL. Unlike
+ * `syncSearchParam` this is only safe after the page has mounted.
+ */
+export function replaceSearchParams(params: Record<string, string>) {
+  const url = new URL(window.location.href);
+
+  for (const [name, value] of Object.entries(params)) {
+    if (value) {
+      url.searchParams.set(name, value);
+    } else {
+      url.searchParams.delete(name);
+    }
+  }
+
+  window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+}
+
 export function readSearchParam(name: string) {
   if (typeof window === "undefined") {
     return null;
@@ -50,11 +69,14 @@ export function useSyncedSearchParam(name: string | null, value: string | null) 
 
 const pageParamName = "page";
 
-function readInitialPage() {
-  const raw = readSearchParam(pageParamName);
+export function parsePageParam(raw: string | null) {
   const parsed = raw === null ? 1 : Number(raw);
 
   return Number.isInteger(parsed) && parsed > 0 ? parsed : 1;
+}
+
+function readInitialPage() {
+  return parsePageParam(readSearchParam(pageParamName));
 }
 
 /**
@@ -67,13 +89,17 @@ function readInitialPage() {
  * through the initial load. Clients therefore must not also reset the page
  * themselves on `displayKey`.
  */
-export function useUrlPageState(resultKey: string): {
+export function useUrlPageState(
+  resultKey: string,
+  /** Page taken from the URL by the caller, for lists that are rendered on the server. */
+  initialPage?: number
+): {
   page: number;
   setPage: (page: number) => void;
   resetPage: () => void;
   clampPage: (totalPages: number) => void;
 } {
-  const [page, setPage] = useState(readInitialPage);
+  const [page, setPage] = useState(() => initialPage ?? readInitialPage());
   const seenResultKeyRef = useRef<string | null>(null);
   // The mount-time effects in each search client reset paging before any results
   // exist, which would discard a page supplied by the URL. Suppress those resets

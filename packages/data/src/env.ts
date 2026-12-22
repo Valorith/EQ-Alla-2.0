@@ -10,10 +10,16 @@ function setEnvIfMissing(key: string, value: string | undefined) {
   process.env[key] = value;
 }
 
+/** Unset, or left at a local development address that no visitor can open. */
+function isPlaceholderSiteUrl(value: string | undefined) {
+  const trimmed = value?.trim();
+  return !trimmed || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/i.test(trimmed);
+}
+
 function applySiteUrlFallbacks() {
   const railwayPublicDomain = process.env.RAILWAY_PUBLIC_DOMAIN?.trim();
 
-  if (!railwayPublicDomain || process.env.EQ_SITE_URL !== undefined) {
+  if (!railwayPublicDomain || !isPlaceholderSiteUrl(process.env.EQ_SITE_URL)) {
     return;
   }
 

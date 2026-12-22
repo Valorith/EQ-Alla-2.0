@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import type { ItemSummary } from "@eq-alla/data";
+import { resultLimits } from "@eq-alla/data/result-limits";
 import { itemClassFilterOptions, itemRaceFilterOptions, itemSlotFilterOptions } from "@eq-alla/data/item-search-filters";
 import { itemTypeFilterOptions } from "@eq-alla/data/item-types";
 import { Input, rowLinkClass } from "@eq-alla/ui";
@@ -11,6 +12,7 @@ import { Gauge, Gem, MapPin, Shield, Shirt } from "lucide-react";
 import { PaginationControls, SearchPrompt, SectionCard, SimpleTable, TableSkeleton } from "../../components/catalog-shell";
 import { ClassLoadingIndicator } from "../../components/class-loading-indicator";
 import { SearchErrorNotice } from "../../components/search-error-notice";
+import { describeResultCount, describeSearchStatus, ResultLimitNotice } from "../../components/search-results";
 import {
   FilterField,
   FilterGroup,
@@ -329,21 +331,35 @@ export function ItemSearchClient({ initialFilters, initialItems, initialResultsR
     setFilters((current) => ({ ...current, [key]: value }));
   };
 
-  const submitSearch = () => {
-    if (!hasActiveFilters(filters)) {
-      return;
-    }
-
-    const nextKey = buildSearchParams(filters).toString();
-    const nextHref = nextKey ? `${pathname}?${nextKey}` : pathname;
+  const navigateToFilters = (nextFilters: ItemSearchFilters) => {
+    const nextKey = buildSearchParams(nextFilters).toString();
 
     if (nextKey !== currentUrlKeyRef.current) {
       currentUrlKeyRef.current = nextKey;
-      router.replace(nextHref, { scroll: false });
+      setIsFetching(true);
+      router.push(`${pathname}?${nextKey}`, { scroll: false });
       return;
     }
 
     setSubmitCount((current) => current + 1);
+  };
+
+  const submitSearch = () => {
+    if (hasActiveFilters(filters)) navigateToFilters(filters);
+  };
+
+  // Removing a chip from an applied search re-runs it straight away. Before the
+  // first search the chips only describe the draft, so there is nothing to re-run.
+  const removeFilter = (key: keyof ItemSearchFilters, nextValue: string | string[] = "") => {
+    const nextFilters = { ...filters, [key]: nextValue } as ItemSearchFilters;
+    if (!currentUrlKeyRef.current) {
+      setFilters(nextFilters);
+    } else if (hasActiveFilters(nextFilters)) {
+      setFilters(nextFilters);
+      navigateToFilters(nextFilters);
+    } else {
+      clearFilters();
+    }
   };
 
   const clearFilters = () => {
@@ -374,7 +390,7 @@ export function ItemSearchClient({ initialFilters, initialItems, initialResultsR
     setResolutionMeta(null);
     resetPage();
     currentUrlKeyRef.current = "";
-    router.replace(pathname, { scroll: false });
+    router.push(pathname, { scroll: false });
   };
 
   useEffect(() => {
@@ -470,8 +486,8 @@ export function ItemSearchClient({ initialFilters, initialItems, initialResultsR
         console.error(searchError);
         setError(
           timedOut
-            ? "Item search timed out on the deployment. Showing the last successful search."
-            : "Could not refresh item results. Showing the last successful search."
+            ? "That search took too long. Try a more specific name or fewer filters."
+            : "Could not load item results. Check your connection and try again."
         );
       } finally {
         if (requestTimeoutId !== null) {
@@ -499,19 +515,24 @@ export function ItemSearchClient({ initialFilters, initialItems, initialResultsR
   const resultTitle = showResults
     ? isFetching && items.length === 0
       ? "Loading items"
-      : `${items.length} matching ${items.length === 1 ? "item" : "items"}`
+      : describeResultCount(items.length, "matching item", "matching items", resultLimits.items)
     : "Results";
-  const statusLabel = isFetching ? "Refreshing results..." : draftKey === displayKey && displayKey ? "Filters applied" : "Press Search to apply filters";
+  const statusLabel = describeSearchStatus({
+    hasError: Boolean(error),
+    isFetching,
+    isApplied: Boolean(displayKey) && draftKey === displayKey,
+    hasFilters: hasActiveFilters(filters)
+  });
   const resolvedTiming =
     resolutionMeta && resolutionMeta.key === displayKey && !isFetching
       ? `Loaded in ${formatDuration(resolutionMeta.durationMs)}${resolutionMeta.source === "cache" ? " from cache" : ""}`
       : null;
   const removeArrayFilter = (key: "classNames" | "races" | "slots", value: string) => {
-    setFilter(key, filters[key].filter((entry) => entry !== value));
+    removeFilter(key, filters[key].filter((entry) => entry !== value));
   };
   const appliedFilters: AppliedFilter[] = [
     ...(filters.q.trim()
-      ? [{ key: "q", label: `Name or ID: ${filters.q.trim()}`, onRemove: () => setFilter("q", "") }]
+      ? [{ key: "q", label: `Name or ID: ${filters.q.trim()}`, onRemove: () => removeFilter("q") }]
       : []),
     ...filters.classNames.map((value) => ({
       key: `class-${value}`,
@@ -528,34 +549,34 @@ export function ItemSearchClient({ initialFilters, initialItems, initialResultsR
       label: `Slot: ${value}`,
       onRemove: () => removeArrayFilter("slots", value)
     })),
-    ...(filters.type ? [{ key: "type", label: `Type: ${filters.type}`, onRemove: () => setFilter("type", "") }] : []),
+    ...(filters.type ? [{ key: "type", label: `Type: ${filters.type}`, onRemove: () => removeFilter("type") }] : []),
     ...(filters.source.trim()
-      ? [{ key: "source", label: `Source: ${filters.source.trim()}`, onRemove: () => setFilter("source", "") }]
+      ? [{ key: "source", label: `Source: ${filters.source.trim()}`, onRemove: () => removeFilter("source") }]
       : []),
     ...(filters.tradeable
       ? [
           {
             key: "tradeable",
             label: filters.tradeable === "true" ? "Tradeable" : "No-drop",
-            onRemove: () => setFilter("tradeable", "")
+            onRemove: () => removeFilter("tradeable")
           }
         ]
       : []),
-    ...(filters.minLevel ? [{ key: "minLevel", label: `Level ≥ ${filters.minLevel}`, onRemove: () => setFilter("minLevel", "") }] : []),
-    ...(filters.maxLevel ? [{ key: "maxLevel", label: `Level ≤ ${filters.maxLevel}`, onRemove: () => setFilter("maxLevel", "") }] : []),
-    ...(filters.minAc ? [{ key: "minAc", label: `AC ≥ ${filters.minAc}`, onRemove: () => setFilter("minAc", "") }] : []),
-    ...(filters.minHp ? [{ key: "minHp", label: `HP ≥ ${filters.minHp}`, onRemove: () => setFilter("minHp", "") }] : []),
-    ...(filters.minMana ? [{ key: "minMana", label: `Mana ≥ ${filters.minMana}`, onRemove: () => setFilter("minMana", "") }] : []),
+    ...(filters.minLevel ? [{ key: "minLevel", label: `Level ≥ ${filters.minLevel}`, onRemove: () => removeFilter("minLevel") }] : []),
+    ...(filters.maxLevel ? [{ key: "maxLevel", label: `Level ≤ ${filters.maxLevel}`, onRemove: () => removeFilter("maxLevel") }] : []),
+    ...(filters.minAc ? [{ key: "minAc", label: `AC ≥ ${filters.minAc}`, onRemove: () => removeFilter("minAc") }] : []),
+    ...(filters.minHp ? [{ key: "minHp", label: `HP ≥ ${filters.minHp}`, onRemove: () => removeFilter("minHp") }] : []),
+    ...(filters.minMana ? [{ key: "minMana", label: `Mana ≥ ${filters.minMana}`, onRemove: () => removeFilter("minMana") }] : []),
     ...(filters.minDamage
-      ? [{ key: "minDamage", label: `Damage ≥ ${filters.minDamage}`, onRemove: () => setFilter("minDamage", "") }]
+      ? [{ key: "minDamage", label: `Damage ≥ ${filters.minDamage}`, onRemove: () => removeFilter("minDamage") }]
       : []),
-    ...(filters.maxDelay ? [{ key: "maxDelay", label: `Delay ≤ ${filters.maxDelay}`, onRemove: () => setFilter("maxDelay", "") }] : []),
+    ...(filters.maxDelay ? [{ key: "maxDelay", label: `Delay ≤ ${filters.maxDelay}`, onRemove: () => removeFilter("maxDelay") }] : []),
     ...([
       ["minStr", "STR"], ["minSta", "STA"], ["minAgi", "AGI"], ["minDex", "DEX"], ["minInt", "INT"], ["minWis", "WIS"], ["minCha", "CHA"],
       ["minMr", "MR"], ["minFr", "FR"], ["minCr", "CR"], ["minDr", "DR"], ["minPr", "PR"], ["minCorruption", "Corruption"],
       ["minAttack", "Attack"], ["minHaste", "Haste"], ["minAccuracy", "Accuracy"], ["minSpellDamage", "Spell damage"], ["minHealAmount", "Heal amount"]
     ] as const).flatMap(([key, label]) =>
-      filters[key] ? [{ key, label: `${label} ≥ ${filters[key]}`, onRemove: () => setFilter(key, "") }] : []
+      filters[key] ? [{ key, label: `${label} ≥ ${filters[key]}`, onRemove: () => removeFilter(key) }] : []
     )
   ];
   const advancedFilterCount = Math.max(0, appliedFilters.length - (filters.q.trim() ? 1 : 0));
@@ -729,67 +750,71 @@ export function ItemSearchClient({ initialFilters, initialItems, initialResultsR
         />
       ) : null}
 
-      <SectionCard title={resultTitle} announceTitle className={`relative z-0 ${frameClassName}`.trim()}>
-        <div className="relative">
-          {showResults && items.length > 0 ? (
-            <div className={isFetching ? "transition duration-200 opacity-40 blur-[2px]" : undefined}>
-              <SimpleTable
-                columns={itemTableColumnLabels}
-                stickyColumnIndex={1}
-                sort={tableSort}
-                rowKeys={pagedItems.map((item) => item.id)}
-                rows={pagedItems.map((item) => [
-                  <ItemIcon key={`${item.id}-icon`} icon={item.icon} name={item.name} size="sm" tooltipItemId={item.id} />,
-                  <Link
-                    key={item.id}
-                    href={`/items/${item.id}`}
-                    className={rowLinkClass}
-                  >
-                    {item.name}
-                  </Link>,
-                  item.type,
-                  item.ac || "—",
-                  item.hp || "—",
-                  item.mana || "—",
-                  item.damage || "—",
-                  item.delay || "—",
-                  item.id
-                ])}
-              />
-              <PaginationControls
-                currentPage={visiblePage}
-                totalPages={totalPages}
-                totalItems={items.length}
-                pageSize={itemResultsPerPage}
-                onPageChange={setPage}
-              />
-            </div>
-          ) : showResults ? (
-            isFetching ? (
-              <TableSkeleton columnCount={9} />
-            ) : draftKey !== displayKey ? (
-              <SearchPrompt message="Press Search to apply these filters." />
+      {/* A failed search has no count to report; the notice above says what happened. */}
+      {error && items.length === 0 ? null : (
+        <SectionCard title={resultTitle} announceTitle className={`relative z-0 ${frameClassName}`.trim()}>
+          <div className="relative">
+            {showResults && items.length > 0 ? (
+              <div className={isFetching ? "transition duration-200 opacity-40 blur-[2px]" : undefined}>
+                <ResultLimitNotice count={items.length} limit={resultLimits.items} noun="items" />
+                <SimpleTable
+                  columns={itemTableColumnLabels}
+                  stickyColumnIndex={1}
+                  sort={tableSort}
+                  rowKeys={pagedItems.map((item) => item.id)}
+                  rows={pagedItems.map((item) => [
+                    <ItemIcon key={`${item.id}-icon`} icon={item.icon} name={item.name} size="sm" tooltipItemId={item.id} />,
+                    <Link
+                      key={item.id}
+                      href={`/items/${item.id}`}
+                      className={rowLinkClass}
+                    >
+                      {item.name}
+                    </Link>,
+                    item.type,
+                    item.ac || "—",
+                    item.hp || "—",
+                    item.mana || "—",
+                    item.damage || "—",
+                    item.delay || "—",
+                    item.id
+                  ])}
+                />
+                <PaginationControls
+                  currentPage={visiblePage}
+                  totalPages={totalPages}
+                  totalItems={items.length}
+                  pageSize={itemResultsPerPage}
+                  onPageChange={setPage}
+                />
+              </div>
+            ) : showResults ? (
+              isFetching ? (
+                <TableSkeleton columnCount={9} />
+              ) : draftKey !== displayKey ? (
+                <SearchPrompt message="Press Search to apply these filters." />
+              ) : (
+                <SearchPrompt
+                  message="No items matched this search."
+                  hint="Try a shorter name, widen the level range, or drop a class or slot filter."
+                  action={{ label: "Clear filters", onClick: clearFilters }}
+                />
+              )
             ) : (
               <SearchPrompt
-                message="No items matched this search."
-                hint="Try a shorter name, widen the level range, or drop a class or slot filter."
-                action={{ label: "Clear filters", onClick: clearFilters }}
+                message="Enter an item name or ID to load results."
+                hint="Partial names work - try &quot;mithril&quot;, &quot;cloak of&quot;, or an item ID."
               />
-            )
-          ) : (
-            <SearchPrompt
-              message="Enter an item name or ID to load results."
-              hint="Partial names work - try &quot;mithril&quot;, &quot;cloak of&quot;, or an item ID."
-            />
-          )}
+            )}
 
-          {isFetching && items.length > 0 ? (
-            <ClassLoadingIndicator overlay detail="Summoning item records from the archive." message="Loading matching items..." />
-          ) : null}
-        </div>
+            {isFetching && items.length > 0 ? (
+              <ClassLoadingIndicator overlay detail="Summoning item records from the archive." message="Loading matching items..." />
+            ) : null}
+          </div>
 
-        {resolvedTiming ? <p className="pt-1 text-right text-[11px] uppercase tracking-[0.16em] text-[#9f8e79]">{resolvedTiming}</p> : null}
-      </SectionCard>
+          {resolvedTiming ? <p className="pt-1 text-right text-[11px] uppercase tracking-[0.16em] text-[#9f8e79]">{resolvedTiming}</p> : null}
+        </SectionCard>
+      )}
     </>
   );
 }

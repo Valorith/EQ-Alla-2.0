@@ -173,3 +173,8 @@ export function getManualNpcIdsForZone(shortName: string) {
     )
   ];
 }
+
+/** Every NPC that has a manual zone, for searches that start from the zone. */
+export function listManualZoneNpcIds() {
+  return loadManualNpcZoneOverrides().map((entry) => entry.npcId);
+}

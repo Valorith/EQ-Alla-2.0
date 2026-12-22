@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { TrendingDown, TrendingUp } from "lucide-react";
+import { parseRecordId } from "@eq-alla/data";
 import { Breadcrumbs } from "../../../components/breadcrumbs";
 import { loadFactionDetail } from "../../../components/detail-loaders";
 import { buildNotFoundMetadata, buildPageMetadata, joinDescriptionParts } from "../../../components/page-metadata";
@@ -12,7 +13,8 @@ type FactionDetailPageProps = {
 
 export async function generateMetadata({ params }: FactionDetailPageProps) {
   const { id } = await params;
-  const faction = await loadFactionDetail(Number(id));
+  const recordId = parseRecordId(id);
+  const faction = recordId ? await loadFactionDetail(recordId) : null;
 
   if (!faction) {
     return buildNotFoundMetadata("Faction");
@@ -29,7 +31,8 @@ export async function generateMetadata({ params }: FactionDetailPageProps) {
 
 export default async function FactionDetailPage({ params }: FactionDetailPageProps) {
   const { id } = await params;
-  const faction = await loadFactionDetail(Number(id));
+  const recordId = parseRecordId(id);
+  const faction = recordId ? await loadFactionDetail(recordId) : null;
 
   if (!faction) notFound();
 
@@ -52,7 +55,7 @@ export default async function FactionDetailPage({ params }: FactionDetailPagePro
           }
         >
           <SearchablePaginatedLinkList
-            items={faction.raisedBy.map((entry) => ({ href: entry.href, label: entry.name }))}
+            items={faction.raisedBy.map((entry) => ({ href: entry.href, label: `${entry.name} (level ${entry.level})` }))}
             emptyText="No NPCs were found that raise this faction."
             searchPlaceholder="Search NPCs that raise this faction..."
           />
@@ -66,7 +69,7 @@ export default async function FactionDetailPage({ params }: FactionDetailPagePro
           }
         >
           <SearchablePaginatedLinkList
-            items={faction.loweredBy.map((entry) => ({ href: entry.href, label: entry.name }))}
+            items={faction.loweredBy.map((entry) => ({ href: entry.href, label: `${entry.name} (level ${entry.level})` }))}
             emptyText="No NPCs were found that lower this faction."
             searchPlaceholder="Search NPCs that lower this faction..."
           />

@@ -91,6 +91,7 @@ function FilterChip({
       type="button"
       data-active={active}
       onClick={onClick}
+      aria-pressed={active}
       className="eq-crafted-chip rounded-full px-4 py-2 text-sm font-semibold transition"
     >
       {children}
@@ -200,6 +201,8 @@ function RecipeCard({ recipe }: { recipe: CraftedSpellRecipe }) {
   );
 }
 
+const recipeBatchSize = 24;
+
 export function CraftedSpellsViewer({
   catalog,
   initialQuery = "",
@@ -214,6 +217,7 @@ export function CraftedSpellsViewer({
   const [levelBand, setLevelBand] = useState("");
   const [recipeKind, setRecipeKind] = useState<"" | CraftedSpellRecipeKind>("");
   const [pinnedRecipeKey, setPinnedRecipeKey] = useState<number | null>(initialRecipeKey ?? null);
+  const [expansion, setExpansion] = useState({ key: "", limit: recipeBatchSize });
   const deferredQuery = useDeferredValue(query.trim().toLowerCase());
   const filteredRecipes = catalog.recipes.filter((recipe) => {
     if (pinnedRecipeKey !== null && recipe.key !== pinnedRecipeKey) {
@@ -238,7 +242,18 @@ export function CraftedSpellsViewer({
 
     return true;
   });
-  const recipeGroups = groupRecipes(filteredRecipes, selectedClasses);
+  const resultsKey = [
+    selectedClasses.slice().sort().join(",") || "all-classes",
+    levelBand || "all-levels",
+    recipeKind || "all-kinds",
+    deferredQuery || "all-recipes"
+  ].join("|");
+  // Every card lists its reagents, so all of them at once made for an enormous
+  // page. Show a batch and let the reader ask for more.
+  const visibleLimit = expansion.key === resultsKey ? expansion.limit : recipeBatchSize;
+  const recipeGroups = groupRecipes(filteredRecipes.slice(0, visibleLimit), selectedClasses);
+  const groupTotals = new Map(groupRecipes(filteredRecipes, selectedClasses).map((group) => [group.key, group.recipes.length]));
+  const hiddenRecipeCount = Math.max(0, filteredRecipes.length - visibleLimit);
   const glossaryGroups = groupGlossary(catalog.glossary);
   const classFilterLabel =
     selectedClasses.length === 0
@@ -253,12 +268,6 @@ export function CraftedSpellsViewer({
         ? selectedClasses.join(", ")
         : `${selectedClasses.length} classes`;
   const filtersActive = Boolean(query || selectedClasses.length > 0 || levelBand || recipeKind || pinnedRecipeKey !== null);
-  const resultsKey = [
-    selectedClasses.slice().sort().join(",") || "all-classes",
-    levelBand || "all-levels",
-    recipeKind || "all-kinds",
-    deferredQuery || "all-recipes"
-  ].join("|");
 
   return (
     <>
@@ -432,9 +441,9 @@ export function CraftedSpellsViewer({
                 <div className="flex flex-wrap items-end justify-between gap-3 border-b border-white/10 pb-3">
                   <div>
                     <p className="text-[10px] font-semibold uppercase tracking-[0.28em] text-[#a9d6d2]">{group.eyebrow}</p>
-                    <h4 className="mt-2 font-[var(--font-display)] text-2xl font-semibold tracking-[-0.03em] text-white">{group.title}</h4>
+                    <h3 className="mt-2 font-[var(--font-display)] text-2xl font-semibold tracking-[-0.03em] text-white">{group.title}</h3>
                   </div>
-                  <p className="text-sm text-[#d2c4ab]">{group.recipes.length} combines</p>
+                  <p className="text-sm text-[#d2c4ab]">{groupTotals.get(group.key) ?? group.recipes.length} combines</p>
                 </div>
 
                 <div className="grid gap-4">
@@ -444,6 +453,20 @@ export function CraftedSpellsViewer({
                 </div>
               </section>
             ))}
+            {hiddenRecipeCount > 0 ? (
+              <div className="flex flex-col items-center gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setExpansion({ key: resultsKey, limit: visibleLimit + recipeBatchSize * 2 })}
+                >
+                  Show {Math.min(hiddenRecipeCount, recipeBatchSize * 2)} more
+                </Button>
+                <p className="text-xs text-[#9f8e79]">
+                  Showing {visibleLimit} of {filteredRecipes.length}. Pick a class or level band to narrow the list.
+                </p>
+              </div>
+            ) : null}
           </div>
         )}
       </SectionCard>
@@ -453,7 +476,7 @@ export function CraftedSpellsViewer({
           {glossaryGroups.map((group) => (
             <section key={group.section} className="eq-crafted-resource-card rounded-[26px] border border-white/10 p-5">
               <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-3">
-                <h4 className="font-[var(--font-display)] text-xl font-semibold tracking-[-0.03em] text-white">{group.section}</h4>
+                <h3 className="font-[var(--font-display)] text-xl font-semibold tracking-[-0.03em] text-white">{group.section}</h3>
                 <Badge className="border-white/10 bg-white/8 text-[#e3d7bf]">{group.entries.length} entries</Badge>
               </div>
 

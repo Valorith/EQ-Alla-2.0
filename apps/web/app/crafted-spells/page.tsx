@@ -27,7 +27,7 @@ export default async function CraftedSpellsPage({ searchParams }: CraftedSpellsP
       <PageHero
         eyebrow="Clumsy's Home"
         title="Crafted Spells"
-        description="Browse Victoria's spell and tome combines by class, level band, and catalyst type. This viewer parses the live quest script on a refresh interval so recipe changes flow in without hand-maintaining the page."
+        description="Browse Victoria's spell and tome combines by class, level band, and catalyst type. Recipes update automatically from the server's quest script."
         badges={[
           `${catalog.summary.totalRecipes} recipes`,
           `${catalog.summary.totalClasses} classes`,

@@ -8,7 +8,7 @@ import { Breadcrumbs } from "../../../components/breadcrumbs";
 export const dynamic = "force-dynamic";
 
 export const metadata = buildPageMetadata({
-  title: "Zones by Expansion",
+  title: "Zones by Era",
   description:
     "Browse EverQuest zones grouped by the expansion recorded on each zone.",
   path: "/zones/by-era"
@@ -19,8 +19,8 @@ export default async function ZonesByEraPage() {
 
   return (
     <>
-      <Breadcrumbs entries={[{ label: "Zones", href: "/zones" }, { label: "By Expansion" }]} />
-      <PageHero eyebrow="Zones" title="Zones by Expansion" description="Browse zones grouped by the expansion value stored on each database zone record." />
+      <Breadcrumbs entries={[{ label: "Zones", href: "/zones" }, { label: "By Era" }]} />
+      <PageHero eyebrow="Zones" title="Zones by Era" description="Pick an expansion to see its zones and the levels they suit." />
       <SectionCard title="Browse expansions">
         <div className="grid gap-3 lg:grid-cols-2">
           {eras.map((era) =>
@@ -35,7 +35,7 @@ export default async function ZonesByEraPage() {
                     {era.label}
                   </p>
                   <p className="mt-1 text-[12px] leading-6 text-[#dfd0ba] group-hover:text-[#f0dfc4]">
-                    {era.zoneCount} public zone{era.zoneCount === 1 ? "" : "s"} mapped to this expansion.
+                    {era.zoneCount} {era.zoneCount === 1 ? "zone" : "zones"}
                   </p>
                 </div>
                 <ArrowRight className="size-4 shrink-0 text-[#c8af87] transition group-hover:translate-x-0.5 group-hover:text-[#f0ca83]" />
@@ -48,7 +48,7 @@ export default async function ZonesByEraPage() {
               >
                 <div className="min-w-0">
                   <p className="text-[15px] font-semibold tracking-[-0.02em] text-[#d0c2ae]">{era.label}</p>
-                  <p className="mt-1 text-[12px] leading-6 text-[#9a8b78]">No public zones with status 1 are available in this expansion.</p>
+                  <p className="mt-1 text-[12px] leading-6 text-[#9a8b78]">Not open on this server.</p>
                 </div>
                 <ArrowRight className="size-4 shrink-0 text-[#7f7466]" />
               </div>

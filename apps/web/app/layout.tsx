@@ -5,6 +5,9 @@ import { siteName, siteUrl } from "../components/page-metadata";
 
 const siteDescription = "Modern EverQuest encyclopedia built for EQEmu-style data.";
 
+// Every page reads live data, so nothing should be frozen at build time.
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   metadataBase: siteUrl,
   title: {

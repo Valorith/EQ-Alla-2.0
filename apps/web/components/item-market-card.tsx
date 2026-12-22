@@ -1,78 +1,19 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import type { ReactNode } from "react";
 import { useMemo } from "react";
 import type { ItemMarketData } from "@eq-alla/data";
-import {
-  Area,
-  AreaChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis
-} from "recharts";
 import { CoinDisplay } from "./coin-display";
+import type { ChartDataPoint } from "./item-market-chart";
+import { copperToCoinValue, formatDate } from "./market-format";
 
-function copperToCoinValue(totalCopper: number) {
-  const normalized = Math.max(0, Math.round(totalCopper));
-
-  return {
-    pp: Math.floor(normalized / 1000),
-    gp: Math.floor((normalized % 1000) / 100),
-    sp: Math.floor((normalized % 100) / 10),
-    cp: normalized % 10
-  };
-}
-
-function copperToLabel(totalCopper: number) {
-  const v = copperToCoinValue(totalCopper);
-  const parts: string[] = [];
-  if (v.pp > 0) parts.push(`${v.pp}pp`);
-  if (v.gp > 0) parts.push(`${v.gp}gp`);
-  if (v.sp > 0) parts.push(`${v.sp}sp`);
-  if (v.cp > 0) parts.push(`${v.cp}cp`);
-  return parts.length > 0 ? parts.join(" ") : "0cp";
-}
-
-function copperToShortLabel(totalCopper: number) {
-  if (totalCopper >= 1000) {
-    const pp = totalCopper / 1000;
-    const rounded = Math.round(pp * 10) / 10;
-    return rounded === Math.floor(rounded) ? `${rounded}pp` : `${rounded.toFixed(1)}pp`;
-  }
-  if (totalCopper >= 100) {
-    const gp = totalCopper / 100;
-    const rounded = Math.round(gp * 10) / 10;
-    return rounded === Math.floor(rounded) ? `${rounded}gp` : `${rounded.toFixed(1)}gp`;
-  }
-  if (totalCopper >= 10) {
-    const sp = totalCopper / 10;
-    const rounded = Math.round(sp * 10) / 10;
-    return rounded === Math.floor(rounded) ? `${rounded}sp` : `${rounded.toFixed(1)}sp`;
-  }
-  return `${Math.round(totalCopper)}cp`;
-}
-
-function formatDate(value?: string | null, options?: Intl.DateTimeFormatOptions) {
-  if (!value) {
-    return "Unknown";
-  }
-
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
-    return "Unknown";
-  }
-
-  return new Intl.DateTimeFormat(
-    "en-US",
-    options ?? {
-      month: "short",
-      day: "numeric",
-      year: "numeric"
-    }
-  ).format(parsed);
-}
+// The charting library is far larger than the rest of the item page, and most
+// items have no sales to plot, so it is only downloaded when there is a chart.
+const PriceHistoryChart = dynamic(() => import("./item-market-chart").then((module) => module.PriceHistoryChart), {
+  ssr: false,
+  loading: () => <div className="h-[220px] w-full rounded-[10px] bg-white/[0.02] sm:h-[260px]" />
+});
 
 function formatNumber(value: number) {
   return new Intl.NumberFormat("en-US").format(value);
@@ -96,15 +37,6 @@ function StatPill({
   );
 }
 
-type ChartDataPoint = {
-  date: string;
-  dateLabel: string;
-  avg: number;
-  min: number;
-  max: number;
-  sales: number;
-};
-
 function buildChartData(market: ItemMarketData): ChartDataPoint[] {
   const dailyTrend = market.history?.dailyTrend ?? [];
   if (dailyTrend.length === 0) return [];
@@ -119,110 +51,6 @@ function buildChartData(market: ItemMarketData): ChartDataPoint[] {
       sales: d.unitsSold || d.salesCount
     }))
     .sort((a, b) => a.date.localeCompare(b.date));
-}
-
-function ChartTooltipContent({ active, payload, label }: { active?: boolean; payload?: Array<{ value: number; dataKey: string }>; label?: string }) {
-  if (!active || !payload?.length) return null;
-
-  const avg = payload.find((p) => p.dataKey === "avg")?.value ?? 0;
-  const min = payload.find((p) => p.dataKey === "min")?.value ?? 0;
-  const max = payload.find((p) => p.dataKey === "max")?.value ?? 0;
-  const sales = payload.find((p) => p.dataKey === "sales")?.value ?? 0;
-
-  return (
-    <div className="rounded-[10px] border border-white/15 bg-[rgba(14,19,27,0.96)] px-3 py-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.5)]">
-      <p className="text-[11px] font-semibold text-[#ddd2b5]">{label}</p>
-      <div className="mt-1.5 space-y-1 text-[12px]">
-        <p className="text-[#f2ead9]">
-          <span className="text-[#98a5b8]">Avg: </span>{copperToLabel(avg)}
-        </p>
-        {min !== max && (
-          <p className="text-[#f2ead9]">
-            <span className="text-[#98a5b8]">Range: </span>{copperToLabel(min)} – {copperToLabel(max)}
-          </p>
-        )}
-        {sales > 0 && (
-          <p className="text-[#f2ead9]">
-            <span className="text-[#98a5b8]">Sold: </span>{sales} units
-          </p>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function PriceHistoryChart({ data }: { data: ChartDataPoint[] }) {
-  if (data.length === 0) {
-    return (
-      <div className="flex h-[220px] items-center justify-center rounded-[10px] border border-dashed border-white/10 bg-white/[0.02]">
-        <p className="text-[14px] text-[#7a8599]">No price history available for chart</p>
-      </div>
-    );
-  }
-
-  const allPrices = data.flatMap((d) => [d.min, d.max, d.avg]);
-  const dataMin = Math.min(...allPrices);
-  const dataMax = Math.max(...allPrices);
-  const range = dataMax - dataMin;
-
-  const stepOptions = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000];
-  const targetSteps = 4;
-  const rawStep = Math.max(range, 1) / targetSteps;
-  const step = stepOptions.find((s) => s >= rawStep) ?? Math.ceil(rawStep / 1000) * 1000;
-
-  const yMin = Math.max(0, Math.floor(dataMin / step) * step);
-  const yMax = Math.ceil(dataMax / step) * step;
-  const ticks: number[] = [];
-  for (let v = yMin; v <= yMax; v += step) {
-    ticks.push(v);
-  }
-  const longestLabel = Math.max(...ticks.map((t) => copperToShortLabel(t).length));
-  const yAxisWidth = Math.max(36, longestLabel * 7 + 4);
-
-  return (
-    <div className="h-[220px] w-full sm:h-[260px]">
-      <ResponsiveContainer width="100%" height="100%">
-        <AreaChart data={data} margin={{ top: 8, right: 4, bottom: 0, left: 0 }}>
-          <defs>
-            <linearGradient id="priceGradient" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#d1ad6b" stopOpacity={0.25} />
-              <stop offset="100%" stopColor="#d1ad6b" stopOpacity={0.02} />
-            </linearGradient>
-
-          </defs>
-          <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" />
-          <XAxis
-            dataKey="dateLabel"
-            tick={{ fill: "#7a8599", fontSize: 10 }}
-            tickLine={false}
-            axisLine={{ stroke: "rgba(255,255,255,0.08)" }}
-            interval="preserveStartEnd"
-            minTickGap={40}
-          />
-          <YAxis
-            domain={[yMin, yMax]}
-            ticks={ticks}
-            tick={{ fill: "#7a8599", fontSize: 10 }}
-            tickLine={false}
-            axisLine={false}
-            tickFormatter={(v: number) => copperToShortLabel(v)}
-            width={yAxisWidth}
-          />
-          <Tooltip content={<ChartTooltipContent />} cursor={{ stroke: "rgba(209,173,107,0.2)", strokeWidth: 1 }} />
-          <Area
-            type="monotone"
-            dataKey="avg"
-            stroke="#d1ad6b"
-            strokeWidth={2}
-            fill="url(#priceGradient)"
-            dot={false}
-            activeDot={{ r: 4, fill: "#d1ad6b", stroke: "#0e131b", strokeWidth: 2 }}
-            isAnimationActive={false}
-          />
-        </AreaChart>
-      </ResponsiveContainer>
-    </div>
-  );
 }
 
 export function ItemMarketCard({
@@ -250,7 +78,7 @@ export function ItemMarketCard({
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/8 px-5 py-4">
         <div className="space-y-1">
           <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-[#b99a67]">CW Nexus Market</p>
-          <h3 className="text-[20px] font-medium leading-tight tracking-[-0.03em] text-[#f2ead9]">Price History</h3>
+          <h2 className="text-[20px] font-medium leading-tight tracking-[-0.03em] text-[#f2ead9]">Price History</h2>
           <p className="max-w-[34ch] text-[13px] leading-5 text-[#aeb8ca]">{itemName}</p>
         </div>
         <div className="rounded-full border border-[#d1ad6b]/25 bg-[#d1ad6b]/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#e6d1a6]">
@@ -290,17 +118,18 @@ export function ItemMarketCard({
 
           {/* Chart */}
           <div className="px-5 py-4">
-            <PriceHistoryChart data={chartData} />
+            {chartData.length > 0 ? (
+              <PriceHistoryChart data={chartData} />
+            ) : (
+              <p className="py-6 text-center text-[14px] text-[#7a8599]">No sales to chart yet.</p>
+            )}
           </div>
         </div>
       ) : (
         <div className="px-5 py-4">
           <div className="rounded-[10px] border border-dashed border-white/10 bg-white/[0.025] px-4 py-4">
             <p className="text-[15px] leading-6 text-[#d7deea]">
-              {market?.message ?? "CW Nexus market data is temporarily unavailable for this item."}
-            </p>
-            <p className="mt-2 text-[13px] leading-5 text-[#98a5b8]">
-              The item page still renders normally when the external market service has no activity or cannot be reached.
+              {market?.message ?? "Prices could not be loaded from CW Nexus right now. Reload the page to try again."}
             </p>
           </div>
         </div>
